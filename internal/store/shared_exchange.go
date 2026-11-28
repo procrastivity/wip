@@ -204,9 +204,14 @@ func (c ExchangeClient) request(ctx context.Context, method, endpoint string, in
 		return fmt.Errorf("exchange: HTTP %d", resp.StatusCode)
 	}
 	if output != nil {
-		return json.NewDecoder(resp.Body).Decode(output)
+		if err := json.NewDecoder(resp.Body).Decode(output); err != nil {
+			return err
+		}
 	}
-	return nil
+	// A decoded value need not reach EOF. Consume ignored responses and any
+	// remaining bytes so HTTP/1 connections can be reused for the next batch.
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err
 }
 
 // ExchangeBlobError is a non-2xx blob endpoint response. Status preserves the
@@ -422,6 +427,11 @@ func (s *Store) exchangeExport(ctx context.Context, b ExchangeBinding, group str
 	if !portable || len(unit.Actions) != len(source.Actions) || (source.Derivative != nil && len(source.Derivative.Omitted) != 0) {
 		return ExchangeChange{}, fmt.Errorf("exchange: cached envelope contains local-only evidence; refusing to transmit or rewrite immutable source group %s", group)
 	}
+	for _, a := range source.Actions {
+		if err := experimentLegacyImportDependency(ctx, s.View, a); err != nil {
+			return ExchangeChange{}, err
+		}
+	}
 	return change, nil
 }
 
@@ -468,12 +478,37 @@ func exchangeSpilledRefs(source ExperimentSource) []ContentWritten {
 	var out []ContentWritten
 	seen := map[string]bool{}
 	for _, a := range source.Actions {
-		p, ok := exchangeSpilledPayload(a.Event.Payload)
-		if !ok || seen[p.BlobRef] {
-			continue
+		for _, raw := range exchangeContentPayloads(a.Event) {
+			p, ok := exchangeSpilledPayload(raw)
+			if !ok || seen[p.BlobRef] {
+				continue
+			}
+			seen[p.BlobRef] = true
+			out = append(out, p)
 		}
-		seen[p.BlobRef] = true
-		out = append(out, p)
+	}
+	return out
+}
+
+// Snapshot segments are nested in one atomic state fact, not top-level
+// content actions. Both upload and fetch walk that same complete closure.
+func exchangeContentPayloads(ev Event) []json.RawMessage {
+	if ev.Type != TypeWorkSnapshot {
+		return []json.RawMessage{ev.Payload}
+	}
+	p, err := decodeWorkSnapshot(ev)
+	if err != nil {
+		return nil
+	}
+	ids := make([]string, 0, len(p.Contents))
+	for id := range p.Contents {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]json.RawMessage, 0, len(ids))
+	for _, id := range ids {
+		raw, _ := json.Marshal(p.Contents[id])
+		out = append(out, raw)
 	}
 	return out
 }
@@ -497,6 +532,20 @@ func (s *Store) exchangeUploadChangeBlobs(ctx context.Context, c ExchangeClient,
 func (s *Store) exchangeUploadBlobs(ctx context.Context, c ExchangeClient, b ExchangeBinding, source ExperimentSource) error {
 	if err := checkExchangeBinding(ctx, s.db, b); err != nil {
 		return err
+	}
+	for _, a := range source.Actions {
+		if a.Event.Type != TypeWorkSnapshot {
+			continue
+		}
+		p, err := decodeWorkSnapshot(a.Event)
+		if err != nil {
+			return err
+		}
+		for _, w := range p.Contents {
+			if w.BlobRef != "" && w.ByteLen > exchangeBlobMaxBytes {
+				return fmt.Errorf("exchange: imported snapshot %s content %s exceeds the %d-byte transport blob limit; local work retained", a.Event.Subject, w.Content, exchangeBlobMaxBytes)
+			}
+		}
 	}
 	needs := map[string]ContentWritten{}
 	var digests []string
@@ -560,9 +609,8 @@ func (s *Store) exchangeFetchBlobs(ctx context.Context, c ExchangeClient, b Exch
 		if d.Disposition != "pending" {
 			continue
 		}
-		for _, a := range d.Source.Actions {
-			p, ok := exchangeSpilledPayload(a.Event.Payload)
-			if !ok || claimed[p.BlobRef] {
+		for _, p := range exchangeSpilledRefs(d.Source) {
+			if claimed[p.BlobRef] {
 				continue
 			}
 			claimed[p.BlobRef] = true
@@ -716,7 +764,8 @@ func (s *Store) receiveExchangePage(ctx context.Context, b ExchangeBinding, afte
 }
 
 // ApplyExchangeInbox needs no server. Restarted processes finish receipt even
-// while offline. Pending groups are reconsidered once after this incoming batch.
+// while offline. Pending groups and recoverable historical conflicts are
+// reconsidered once after this incoming batch.
 func (s *Store) ApplyExchangeInbox(ctx context.Context, b ExchangeBinding) error {
 	if err := checkExchangeBinding(ctx, s.db, b); err != nil {
 		return err
@@ -772,14 +821,24 @@ func (s *Store) ApplyExchangeInbox(ctx context.Context, b ExchangeBinding) error
 			return err
 		}
 	}
-	// Reconsider only canonical evidence mapped to this pairing. An explicit
-	// pass must not apply pending work in another (possibly unpaired) Repo.
+	// Reconsider only canonical evidence mapped to this pairing, including
+	// recoverable false conflicts retained by older admission rules. This is
+	// normal classification, not forced application: source/origin/history
+	// checks still decide every group, collisions stay excluded, and other
+	// settled conflicts retain their explicit-recheck behavior.
 	decisions, err := experimentActivities(ctx, s.db, false, b.LocalRepo)
 	if err != nil {
 		return err
 	}
 	for _, d := range decisions {
-		if d.Disposition == "pending" {
+		recheck := d.Disposition == "pending"
+		if d.Disposition == "conflict" {
+			recheck, err = s.experimentRecoverableConflict(ctx, d, b.LocalRepo)
+			if err != nil {
+				return err
+			}
+		}
+		if recheck {
 			if _, err := s.experimentRecheck(ctx, d.key, b); err != nil {
 				return err
 			}

@@ -4,6 +4,7 @@ package store_test
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -23,12 +24,744 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/transfer"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
+
+func TestRunExchangeAfterOfflineImport(t *testing.T) {
+	for _, mode := range []string{"uncached", "cached", "laravel", "running", "running-laravel"} {
+		t.Run(mode, func(t *testing.T) {
+			src, source := exchangeHost(t)
+			dst, target := exchangeHost(t)
+			m, err := writesurface.CreateMatter(labCtx, source, store.ActorHuman, src.repo, "Portable", "portable")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writesurface.CreateStage(labCtx, source, store.ActorHuman, src.repo, "portable", "Stage"); err != nil {
+				t.Fatal(err)
+			}
+			content := labFillBytes(store.SpillThreshold+379, 'i')
+			if _, err := writesurface.WriteOnce(labCtx, source, store.ActorHuman, src.repo, "portable", store.KindBrief, content); err != nil {
+				t.Fatal(err)
+			}
+			running := strings.HasPrefix(mode, "running")
+			if running {
+				if _, err := writesurface.Start(labCtx, source, store.ActorHuman, src.repo, "portable/stage"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			x, err := source.ExportTransfer(labCtx, src.repo, "offline-source", transfer.Selection{Matters: []string{m.ID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var endpoint, token string
+			if strings.HasSuffix(mode, "laravel") {
+				f := startLaravelFixture(t)
+				endpoint, token = f.endpoint(), f.Owner
+			} else {
+				_, endpoint = newLabExchangeFeed(t)
+			}
+			var paired store.ExchangeStatus
+			if !running {
+				paired, err = target.PairExchange(labCtx, dst.repo, endpoint)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			plan, err := target.PlanTransfer(labCtx, x, dst.repo, map[string]string{m.ID: "local-alias"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt, err := target.ApplyTransfer(labCtx, store.ActorHuman, x, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if running {
+				paired, err = target.PairExchange(labCtx, dst.repo, endpoint)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			n, err := writesurface.CreateStep(labCtx, target, store.ActorHuman, dst.repo, "local-alias/stage", "Native step")
+			if err != nil {
+				t.Fatal(err)
+			}
+			started, err := writesurface.Start(labCtx, target, store.ActorHuman, dst.repo, "local-alias/"+n.Locator)
+			if err != nil || len(started) == 0 {
+				t.Fatal("native start after import", err)
+			}
+			before := labEvents(t, target)
+			if mode == "uncached" || mode == "running" {
+				original, err := target.ExperimentExport(labCtx, paired.Binding.InstallationID, started[0].Correlation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				echo, err := target.ExperimentImportBound(labCtx, original, dst.repo)
+				if err != nil || echo.Disposition != "integrated" {
+					t.Fatal("authentic no-cache echo rejected", echo, err)
+				}
+			}
+			wire := &exchangeBatchTransport{}
+			client := store.ExchangeClient{HTTP: &http.Client{Transport: wire}, Token: token}
+			if mode == "cached" {
+				wire.lost = 1
+				if _, err := target.RunExchange(labCtx, client, dst.repo); err == nil {
+					t.Fatal("expected lost committed response")
+				}
+				if err := target.Close(); err != nil {
+					t.Fatal(err)
+				}
+				target = labOpen(t, dst.db)
+			}
+			for i := 0; i < 2; i++ {
+				status, err := target.RunExchange(labCtx, client, dst.repo)
+				if err != nil || len(status.PendingUpload) != 0 || status.Conflicts != 0 || status.Waiting != 0 {
+					t.Fatal("ordinary sync after import", status, err)
+				}
+				if !reflect.DeepEqual(before, labEvents(t, target)) {
+					t.Fatal("self echo duplicated native events")
+				}
+				if err := target.Rebuild(labCtx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "cached" && (len(wire.bodies) != 2 || !bytes.Equal(wire.bodies[0], wire.bodies[1])) {
+				t.Fatal("lost-response reopen changed the captured snapshot source")
+			}
+			for _, body := range wire.bodies {
+				for _, change := range exchangeBatchChanges(t, body) {
+					if strings.Contains(change.Source, "work.imported") || strings.Contains(change.Source, "\"pairing\":") || strings.Contains(change.Source, "\"preconditions\":") {
+						t.Fatal("private import metadata reached exchange wire")
+					}
+				}
+			}
+			peer, receiver := exchangeHost(t)
+			if _, err := receiver.PairExchange(labCtx, peer.repo, endpoint); err != nil {
+				t.Fatal(err)
+			}
+			for pass := 0; pass < 2; pass++ {
+				status, err := receiver.RunExchange(labCtx, client, peer.repo)
+				if err != nil || status.Conflicts != 0 || (pass == 1 && status.Waiting != 0) {
+					t.Fatalf("fresh peer pass %d: conflicts=%d waiting=%d err=%v", pass, status.Conflicts, status.Waiting, err)
+				}
+				if pass == 0 {
+					if _, err := receiver.Node(labCtx, receipt.Mapping[m.ID]); err == nil {
+						t.Fatal("snapshot partially applied before spilled bytes arrived")
+					}
+				}
+			}
+			for _, id := range []string{receipt.Mapping[m.ID], n.ID} {
+				node, err := receiver.Node(labCtx, id)
+				if err != nil || node.Repo != peer.repo || node.Lifecycle != store.InProgress {
+					t.Fatal("fresh peer lost imported/native work", node, err)
+				}
+			}
+			segments, err := receiver.ContentSegments(labCtx, receipt.Mapping[m.ID], store.KindBrief)
+			if err != nil || len(segments) != 1 {
+				t.Fatal("snapshot content closure missing", segments, err)
+			}
+			got, err := receiver.SegmentBytes(labCtx, segments[0].ID)
+			if err != nil || !bytes.Equal(got, content) {
+				t.Fatal("snapshot spilled bytes differ", err)
+			}
+			if err := receiver.Rebuild(labCtx); err != nil {
+				t.Fatal("fresh peer rebuild", err)
+			}
+			if out, err := receiver.Outbox(labCtx, peer.repo); err != nil || len(out) != 0 {
+				t.Fatal("snapshot receipt created delivery authority", out, err)
+			}
+			if node, err := target.Node(labCtx, n.ID); err != nil || node.Lifecycle != store.InProgress {
+				t.Fatal("native lifecycle lost", node, err)
+			}
+			retry, err := target.ApplyTransfer(labCtx, store.ActorHuman, x, plan)
+			if err != nil || !reflect.DeepEqual(receipt, retry) || !reflect.DeepEqual(before, labEvents(t, target)) {
+				t.Fatal("receipt retry after sync/rebuild changed work", retry, err)
+			}
+			activities, err := target.ExperimentActivities(labCtx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range activities {
+				for _, a := range d.Source.Actions {
+					if a.Event.Type == store.TypeWorkImported || strings.Contains(string(a.Event.Payload), "\"pairing\"") {
+						t.Fatal("private import plan reached exchange")
+					}
+				}
+			}
+			if out, err := target.Outbox(labCtx, dst.repo); err != nil || len(out) != 0 {
+				t.Fatal("import/sync created delivery authority", out, err)
+			}
+			// A genuine original remains authenticated after rebuild, but an
+			// altered imported-ancestor observation cannot claim that identity.
+			original, err := target.ExperimentExport(labCtx, paired.Binding.InstallationID, started[0].Correlation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := &original.Actions[len(original.Actions)-1]
+			last.Ancestors = last.Ancestors[:len(last.Ancestors)-1]
+			forged, err := target.ExperimentImportBound(labCtx, original, dst.repo)
+			if err != nil || forged.Disposition != "conflict" || !reflect.DeepEqual(before, labEvents(t, target)) {
+				t.Fatal("altered ancestor claim authenticated", forged, err)
+			}
+		})
+	}
+}
+
+func TestImportedSnapshotDependenciesAndClaims(t *testing.T) {
+	src, source := exchangeHost(t)
+	dst, sender := exchangeHost(t)
+	m, err := writesurface.CreateMatter(labCtx, source, store.ActorHuman, src.repo, "First", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writesurface.CreateStage(labCtx, source, store.ActorHuman, src.repo, "first", "Stage"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writesurface.Start(labCtx, source, store.ActorHuman, src.repo, "first/stage"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := writesurface.CreateMatter(labCtx, source, store.ActorHuman, src.repo, "Second", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := writesurface.BacklogAdd(labCtx, source, store.ActorHuman, src.repo, store.ProvenanceIntake, "Linked entry", "Portable detail", "first/stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var roots []store.ExperimentSource
+	var entryID string
+	for _, selection := range []transfer.Selection{{Matters: []string{m.ID}}, {Matters: []string{other.ID}}, {Backlog: []string{entry.ID}}} {
+		x, err := source.ExportTransfer(labCtx, src.repo, "snapshot-source", selection)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := sender.PlanTransfer(labCtx, x, dst.repo, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := sender.ApplyTransfer(labCtx, store.ActorHuman, x, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Mapping[entry.ID] != "" {
+			entryID = r.Mapping[entry.ID]
+		}
+		root, err := sender.ExperimentExport(labCtx, "snapshot-sender", sourceGroup(t, sender, r.Operation, store.TypeWorkSnapshot))
+		if err != nil {
+			t.Fatal(err)
+		}
+		root.Actions = root.Actions[:1]
+		root.Derivative = &store.ExperimentDerivative{Parent: root.Actions[0].Event.ID}
+		roots = append(roots, root)
+	}
+	t.Run("reused-member-delayed-root", func(t *testing.T) {
+		p, receiver := exchangeHost(t)
+		labImportBound(t, receiver, roots[2], p.repo, "pending")
+		if _, found, err := receiver.BacklogEntry(labCtx, p.repo, entryID); err != nil || found {
+			t.Fatal("reference-dependent snapshot partially applied")
+		}
+		labImportBound(t, receiver, roots[0], p.repo, "integrated")
+		d, err := receiver.ExperimentRecheckBound(labCtx, p.repo, roots[2].Actions[0].Event.ID)
+		if err != nil || d.Disposition != "integrated" {
+			t.Fatal("genuine reference did not unblock the new linked backlog", d, err)
+		}
+		got, found, err := receiver.BacklogEntry(labCtx, p.repo, entryID)
+		if err != nil || !found || got.Title != entry.Title || got.Detail != entry.Detail || got.Repo != p.repo {
+			t.Fatal("reused-root closure changed linked backlog", got, err)
+		}
+		labRebuild(t, receiver)
+		labImportBound(t, receiver, roots[2], p.repo, "integrated")
+	})
+	t.Run("storage-failure-retry", func(t *testing.T) {
+		p, receiver := exchangeHost(t)
+		db, err := sql.Open("sqlite", p.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		if _, err := db.Exec(`CREATE TRIGGER fail_snapshot BEFORE INSERT ON nodes BEGIN SELECT RAISE(ABORT,'snapshot storage fault'); END`); err != nil {
+			t.Fatal(err)
+		}
+		before := labEvents(t, receiver)
+		if _, err := receiver.ExperimentImportBound(labCtx, roots[0], p.repo); err == nil || !strings.Contains(err.Error(), "snapshot storage fault") {
+			t.Fatal("storage failure was retained as a permanent semantic decision", err)
+		}
+		if !reflect.DeepEqual(before, labEvents(t, receiver)) {
+			t.Fatal("failed snapshot admission left native effects")
+		}
+		if _, err := db.Exec(`DROP TRIGGER fail_snapshot`); err != nil {
+			t.Fatal(err)
+		}
+		labImportBound(t, receiver, roots[0], p.repo, "integrated")
+	})
+	for _, attack := range []string{"unrelated-root", "private-effect", "reused-subject", "unrelated-subject"} {
+		t.Run(attack, func(t *testing.T) {
+			p, receiver := exchangeHost(t)
+			var effect string
+			for _, root := range roots[:2] {
+				d := labImportBound(t, receiver, root, p.repo, "integrated")
+				if effect == "" {
+					effect = d.Effects[0]
+				}
+			}
+			claim := roots[2]
+			claim.Actions = append([]store.ExperimentAction(nil), claim.Actions...)
+			var payload map[string]json.RawMessage
+			if err := json.Unmarshal(claim.Actions[0].Event.Payload, &payload); err != nil {
+				t.Fatal(err)
+			}
+			var refs map[string]string
+			if err := json.Unmarshal(payload["references"], &refs); err != nil || len(refs) == 0 {
+				t.Fatal("test needs genuine reused member references", err)
+			}
+			switch attack {
+			case "unrelated-root", "private-effect":
+				for id := range refs {
+					refs[id] = roots[1].Actions[0].Event.ID
+					if attack == "private-effect" {
+						refs[id] = effect
+					}
+				}
+			case "reused-subject":
+				for id := range refs {
+					claim.Actions[0].Event.Subject = id
+					break
+				}
+			case "unrelated-subject":
+				n, err := writesurface.CreateMatter(labCtx, receiver, store.ActorHuman, p.repo, "Unrelated local work", "unrelated")
+				if err != nil {
+					t.Fatal(err)
+				}
+				claim.Actions[0].Event.Subject = n.ID
+			}
+			payload["references"], _ = json.Marshal(refs)
+			claim.Actions[0].Event.Payload, _ = json.Marshal(payload)
+			before := labEvents(t, receiver)
+			d := labImportBound(t, receiver, claim, p.repo, "conflict")
+			if len(d.Effects) != 0 || !reflect.DeepEqual(before, labEvents(t, receiver)) {
+				t.Fatal("snapshot claim changed existing member identity/history")
+			}
+		})
+	}
+	n, err := writesurface.CreateStep(labCtx, sender, store.ActorHuman, dst.repo, "first/stage", "Later native step")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := sender.ExperimentExport(labCtx, "snapshot-sender", sourceGroup(t, sender, n.ID, store.TypeStepCreated))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := labStart(t, dst, sender, "snapshot-sender", "first/"+n.Locator)
+	t.Run("delayed-root", func(t *testing.T) {
+		p, receiver := exchangeHost(t)
+		labImportBound(t, receiver, child, p.repo, "pending")
+		before, err := receiver.ExperimentDecisionHistory(labCtx, child.Actions[0].Event.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		labImportBound(t, receiver, roots[0], p.repo, "integrated")
+		d, err := receiver.ExperimentRecheckBound(labCtx, p.repo, child.Actions[0].Event.ID)
+		if err != nil || d.Disposition != "integrated" {
+			t.Fatal("snapshot arrival did not unblock its native child", d.Disposition, d.Reason, err)
+		}
+		after, err := receiver.ExperimentDecisionHistory(labCtx, child.Actions[0].Event.ID)
+		if err != nil || len(after) != 2 || reflect.DeepEqual(before[0].Evidence, after[1].Evidence) {
+			t.Fatal("snapshot membership missing from dependency evidence", err)
+		}
+		labImportBound(t, receiver, started, p.repo, "integrated")
+		labState(t, receiver, n.ID, store.InProgress)
+		labRebuild(t, receiver)
+	})
+	for _, mutation := range []string{"nonmember-root", "wrong-parent", "native-alias", "private-ancestor"} {
+		t.Run(mutation, func(t *testing.T) {
+			p, receiver := exchangeHost(t)
+			var effect string
+			for _, root := range roots {
+				d := labImportBound(t, receiver, root, p.repo, "integrated")
+				if effect == "" {
+					effect = d.Effects[0]
+				}
+			}
+			labImportBound(t, receiver, child, p.repo, "integrated")
+			raw, err := json.Marshal(started)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var claim store.ExperimentSource
+			if err := json.Unmarshal(raw, &claim); err != nil {
+				t.Fatal(err)
+			}
+			a := &claim.Actions[0]
+			switch mutation {
+			case "nonmember-root":
+				a.Ancestors[0].Event = roots[1].Actions[0].Event.ID
+			case "wrong-parent":
+				a.Parent = ""
+			case "private-ancestor":
+				a.Ancestors[0].Event = effect
+			case "native-alias":
+				// A locally native action must not authenticate a fabricated
+				// generated-effect alias merely because Event+Host match.
+				a.Ancestors[0].NativeEvent = a.Ancestors[0].Event
+				receiver, p.repo = sender, dst.repo
+			}
+			before := labEvents(t, receiver)
+			d := labImportBound(t, receiver, claim, p.repo, "conflict")
+			if len(d.Effects) != 0 || !reflect.DeepEqual(before, labEvents(t, receiver)) {
+				t.Fatal("forged snapshot claim changed native state")
+			}
+		})
+	}
+}
 
 type syncCLI struct {
 	host   labPair
 	config string
+}
+
+// Observe the public runner's actual wire bodies, including JSON string escaping.
+type exchangeBatchTransport struct {
+	bodies    [][]byte
+	after     func(int)
+	blobAfter func(int)
+	puts      int
+	lost      int
+	gets      int
+}
+
+func (x *exchangeBatchTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	post := r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/changes")
+	if post {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			return nil, err
+		}
+		x.bodies = append(x.bodies, raw)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+	}
+	if r.Method == "GET" {
+		x.gets++
+	}
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if r.Method == "PUT" && err == nil && x.blobAfter != nil {
+		x.puts++
+		x.blobAfter(x.puts)
+	}
+	if post && err == nil {
+		if x.after != nil {
+			x.after(len(x.bodies))
+		}
+		if x.lost == len(x.bodies) {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("lost committed batch response")
+		}
+	}
+	return resp, err
+}
+
+func exchangeBatchChanges(t *testing.T, raw []byte) []store.ExchangeChange {
+	t.Helper()
+	var body struct {
+		Changes []store.ExchangeChange `json:"changes"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	return body.Changes
+}
+
+func TestRunExchangeCountBatches(t *testing.T) {
+	p, s := exchangeHost(t)
+	feed, endpoint := newLabExchangeFeed(t)
+	for i := 0; i < 103; i++ {
+		if _, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, fmt.Sprintf("Batch %03d", i), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := s.PairExchange(labCtx, p.repo, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &exchangeBatchTransport{}
+	c := store.ExchangeClient{HTTP: &http.Client{Transport: x}}
+	if _, err := s.RunExchange(labCtx, c, p.repo); err != nil {
+		t.Fatal(err)
+	}
+	var counts []int
+	var groups []string
+	for _, raw := range x.bodies {
+		changes := exchangeBatchChanges(t, raw)
+		counts = append(counts, len(changes))
+		for _, change := range changes {
+			groups = append(groups, change.GroupID)
+		}
+	}
+	if !reflect.DeepEqual(counts, []int{50, 50, 3}) || !reflect.DeepEqual(groups, before.PendingUpload) {
+		t.Fatalf("batch counts/order: %v", counts)
+	}
+	if _, err := s.RunExchange(labCtx, c, p.repo); err != nil || len(x.bodies) != 3 || feed.changeCount() != 103 {
+		t.Fatal("repeat resent or duplicated work", len(x.bodies), err)
+	}
+}
+
+func TestRunExchangeEncodedByteBatches(t *testing.T) {
+	for _, name := range []string{"exact", "over", "escaped", "oversized"} {
+		t.Run(name, func(t *testing.T) {
+			p, s := exchangeHost(t)
+			_, endpoint := newLabExchangeFeed(t)
+			for i := 0; i < 2; i++ {
+				if _, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, fmt.Sprintf("Bytes %d", i), ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			status, err := s.PairExchange(labCtx, p.repo, endpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var changes []store.ExchangeChange
+			for _, id := range status.PendingUpload {
+				source, err := s.ExperimentExport(labCtx, status.Binding.InstallationID, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				changes = append(changes, store.ExchangeChange{Version: 1, InstallationID: status.Binding.InstallationID, GroupID: id, SourceRepoID: p.repo, Source: string(raw)})
+			}
+			encode := func() []byte {
+				raw, err := json.Marshal(map[string]any{"changes": changes})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return raw
+			}
+			padding := (1 << 20) - len(encode())
+			if name == "escaped" {
+				// Valid JSON whitespace in Source expands when Source itself is
+				// encoded as a JSON string. Raw-source counting would fit both.
+				changes[0].Source = strings.Repeat("\t", padding/2) + changes[0].Source
+				padding = (1 << 20) - len(encode())
+			}
+			if name != "exact" {
+				padding++
+			}
+			if name == "oversized" {
+				padding += 4096
+			}
+			changes[0].Source = strings.Repeat(" ", padding) + changes[0].Source
+			want := encode()
+			db, err := sql.Open("sqlite", p.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			for _, change := range changes {
+				raw, err := json.Marshal(change)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`INSERT INTO exchange_exports VALUES(?,?,?)`, p.repo, change.GroupID, string(raw)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			x := &exchangeBatchTransport{}
+			if _, err := s.RunExchange(labCtx, store.ExchangeClient{HTTP: &http.Client{Transport: x}}, p.repo); err != nil {
+				t.Fatal(err)
+			}
+			if name == "exact" {
+				if len(x.bodies) != 1 || len(x.bodies[0]) != 1<<20 || !bytes.Equal(x.bodies[0], want) {
+					t.Fatal("exact body boundary", len(x.bodies))
+				}
+			} else if len(x.bodies) != 2 {
+				t.Fatal("over-boundary changes not split", len(x.bodies))
+			}
+			var got []store.ExchangeChange
+			for _, raw := range x.bodies {
+				batch := exchangeBatchChanges(t, raw)
+				if len(raw) > 1<<20 && (name != "oversized" || len(batch) != 1) {
+					t.Fatal("unexpected over-target batch", len(raw))
+				}
+				got = append(got, batch...)
+			}
+			if !reflect.DeepEqual(got, changes) || (name == "oversized" && len(x.bodies[0]) <= 1<<20) {
+				t.Fatal("changed source/key or failed oversized control")
+			}
+		})
+	}
+}
+
+func TestRunExchangeLostLaterBatch(t *testing.T) {
+	p, s := exchangeHost(t)
+	feed, endpoint := newLabExchangeFeed(t)
+	for i := 0; i < 103; i++ {
+		if _, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, fmt.Sprintf("Lost %d", i), ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.PairExchange(labCtx, p.repo, endpoint); err != nil {
+		t.Fatal(err)
+	}
+	x := &exchangeBatchTransport{lost: 2}
+	c := store.ExchangeClient{HTTP: &http.Client{Transport: x}}
+	if _, err := s.RunExchange(labCtx, c, p.repo); err == nil {
+		t.Fatal("lost response not exercised")
+	}
+	status, err := s.ExchangeStatus(labCtx, p.repo)
+	if err != nil || len(status.Retained) != 50 || len(status.PendingUpload) != 53 || x.gets != 0 || feed.changeCount() != 100 {
+		t.Fatal("noninitial failure checkpoint", status, err)
+	}
+	want := append([]byte(nil), x.bodies[1]...)
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s = labOpen(t, p.db)
+	if _, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, "New work after reopen", ""); err != nil {
+		t.Fatal(err)
+	}
+	x = &exchangeBatchTransport{}
+	c.HTTP = &http.Client{Transport: x}
+	done, err := s.RunExchange(labCtx, c, p.repo)
+	if err != nil || len(done.PendingUpload) != 0 || feed.changeCount() != 104 || len(x.bodies) != 2 || !bytes.Equal(x.bodies[0], want) {
+		t.Fatal("retry did not preserve lost batch bytes/keys", err)
+	}
+}
+
+func TestRunExchangeAtomicBatchFailures(t *testing.T) {
+	for _, mode := range []string{"collision", "ack", "binding", "unsafe"} {
+		t.Run(mode, func(t *testing.T) {
+			p, s := exchangeHost(t)
+			feed, endpoint := newLabExchangeFeed(t)
+			n := 3
+			if mode == "unsafe" {
+				n = 51
+			}
+			for i := 0; i < n; i++ {
+				if _, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, fmt.Sprintf("Atomic %d", i), ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			status, err := s.PairExchange(labCtx, p.repo, endpoint)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", p.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			x := &exchangeBatchTransport{}
+			switch mode {
+			case "collision":
+				feed.changes = []store.ExchangeChange{{Sequence: 1, InstallationID: status.Binding.InstallationID, GroupID: status.PendingUpload[1], SourceRepoID: p.repo, Source: "different immutable source"}}
+			case "ack":
+				if _, err := db.Exec(`CREATE TRIGGER fail_batch_ack BEFORE INSERT ON exchange_upload_ack WHEN NEW.group_id='` + status.PendingUpload[1] + `' BEGIN SELECT RAISE(ABORT,'ack failure'); END`); err != nil {
+					t.Fatal(err)
+				}
+			case "binding":
+				x.after = func(int) {
+					if _, err := db.Exec(`UPDATE exchange_bindings SET endpoint=endpoint || '/retired' WHERE repo=?`, p.repo); err != nil {
+						t.Fatal(err)
+					}
+				}
+			case "unsafe":
+				id := status.PendingUpload[50]
+				source, err := s.ExperimentExport(labCtx, status.Binding.InstallationID, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source.Actions[0].Event.Type = "local.only"
+				raw, err := json.Marshal(source)
+				if err != nil {
+					t.Fatal(err)
+				}
+				change, err := json.Marshal(store.ExchangeChange{Version: 1, InstallationID: status.Binding.InstallationID, GroupID: id, SourceRepoID: p.repo, Source: string(raw)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`INSERT INTO exchange_exports VALUES(?,?,?)`, p.repo, id, string(change)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.RunExchange(labCtx, store.ExchangeClient{HTTP: &http.Client{Transport: x}}, p.repo); err == nil {
+				t.Fatal("failure control did not fire")
+			}
+			var acks int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM exchange_upload_ack`).Scan(&acks); err != nil || acks != 0 || x.gets != 0 {
+				t.Fatal("partial batch acknowledgement/download", acks, x.gets, err)
+			}
+			if mode == "collision" && feed.changeCount() != 1 {
+				t.Fatal("collision partially wrote remote batch")
+			}
+			if mode != "unsafe" && (len(x.bodies) != 1 || len(exchangeBatchChanges(t, x.bodies[0])) != 3) {
+				t.Fatal("failed batch was split, skipped or retried")
+			}
+			if (mode == "ack" || mode == "binding") && feed.changeCount() != 3 {
+				t.Fatal("local rollback control did not follow remote commit")
+			}
+			if mode == "unsafe" && (len(feed.requests) != 0 || len(x.bodies) != 0) {
+				t.Fatal("unsafe tail permitted HTTP")
+			}
+		})
+	}
+}
+
+func TestRunExchangeBatchBlobs(t *testing.T) {
+	for _, mode := range []string{"success", "second blob fails", "cancel after first blob"} {
+		t.Run(mode, func(t *testing.T) {
+			p, s := exchangeHost(t)
+			feed, endpoint := newLabExchangeFeed(t)
+			for i := 0; i < 2; i++ {
+				n, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, fmt.Sprintf("Blob %d", i), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				data := bytes.Repeat([]byte{byte('a' + i)}, store.SpillThreshold+1)
+				if _, err := writesurface.WriteOnce(labCtx, s, store.ActorHuman, p.repo, n.Locator, store.KindBrief, data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := s.PairExchange(labCtx, p.repo, endpoint); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(labCtx)
+			defer cancel()
+			x := &exchangeBatchTransport{blobAfter: func(n int) {
+				if n == 1 {
+					switch mode {
+					case "second blob fails":
+						feed.serveBlobStatus(500, 0)
+					case "cancel after first blob":
+						cancel()
+					}
+				}
+			}}
+			_, err := s.RunExchange(ctx, store.ExchangeClient{HTTP: &http.Client{Transport: x}}, p.repo)
+			status, statusErr := s.ExchangeStatus(labCtx, p.repo)
+			if statusErr != nil {
+				t.Fatal(statusErr)
+			}
+			if mode == "success" {
+				if err != nil || len(x.bodies) != 1 || len(exchangeBatchChanges(t, x.bodies[0])) != 4 || len(status.Retained) != 4 {
+					t.Fatal("multi-group blob batch", err)
+				}
+				feed.mu.Lock()
+				puts := 0
+				for _, request := range feed.requests {
+					if strings.HasPrefix(request, "PUT ") {
+						puts++
+					}
+					if strings.HasPrefix(request, "POST ") && strings.HasSuffix(request, "/changes") && puts != 2 {
+						t.Error("batch preceded required blobs")
+					}
+				}
+				feed.mu.Unlock()
+			} else if err == nil || len(x.bodies) != 0 || len(status.Retained) != 0 || len(status.PendingUpload) != 4 || feed.changeCount() != 0 || x.gets != 0 {
+				t.Fatal("failed/canceled blob partially sent or acked batch", err)
+			}
+		})
+	}
 }
 
 func TestLaravelInitOnboardingCLI(t *testing.T) {
@@ -1451,14 +2184,24 @@ func TestSharedStoreExchangeProjectScope(t *testing.T) {
 	if err != nil || preview.Paired || len(preview.PendingUpload) != 0 || preview.EarlierGroups == 0 {
 		t.Fatal("unpaired preview claimed outgoing work", preview, err)
 	}
-	var uploads atomic.Int32
+	var uploaded []string
+	var uploadMu sync.Mutex
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/origins"):
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/changes"):
-			uploads.Add(1)
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			uploadMu.Lock()
+			for _, change := range exchangeBatchChanges(t, raw) {
+				uploaded = append(uploaded, change.GroupID)
+			}
+			uploadMu.Unlock()
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "GET":
 			_, _ = w.Write([]byte(`{"changes":[],"cursor":0}`))
@@ -1517,8 +2260,11 @@ func TestSharedStoreExchangeProjectScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if uploads.Load() != int32(len(status.PendingUpload)) || len(done.PendingUpload) != 0 || len(done.Retained) != len(status.PendingUpload) {
-		t.Fatal("eligible originals were not uploaded and acknowledged", uploads.Load(), done)
+	uploadMu.Lock()
+	gotUploaded := append([]string(nil), uploaded...)
+	uploadMu.Unlock()
+	if !reflect.DeepEqual(gotUploaded, status.PendingUpload) || len(done.PendingUpload) != 0 || len(done.Retained) != len(status.PendingUpload) {
+		t.Fatal("eligible originals were not uploaded and acknowledged", gotUploaded, done)
 	}
 	var nativeEvents, recordedHosts int
 	if err := db.QueryRow(`SELECT COUNT(*) FROM events WHERE correlation IN (?,?)`, matterGroup, startGroup).Scan(&nativeEvents); err != nil {
