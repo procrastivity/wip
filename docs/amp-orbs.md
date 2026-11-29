@@ -36,6 +36,20 @@ an access grant. Wip still requires an explicitly approved account association.
 This release grants the linked Wip account's existing permissions account-wide;
 Amp project/repository configuration is not an authorization filter.
 
+For a new deployment, use its trusted HTTPS origin plus `/identity/amp` as the
+audience. With `WIP_SERVER` set to that origin, derive the client example value:
+
+```sh
+export WIP_AMP_AUDIENCE="${WIP_SERVER%/}/identity/amp"
+```
+
+Configure Cloud's `AMP_OIDC_AUDIENCE` to that exact value. The URI identifies the
+recipient; it does not need to serve an endpoint. Use distinct origins/audiences
+for production and staging, and keep each stable when branches change. This is
+a naming convention, not automatic configuration or an HTTPS-only audience
+restriction. An existing configured audience remains valid; changing it requires
+coordinating server configuration and named client connections.
+
 ## Install the binary, without authenticating during project setup
 
 For a consumer project's setup script, pin **both** the installer and binary to
