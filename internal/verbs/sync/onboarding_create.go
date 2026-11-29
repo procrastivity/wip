@@ -190,15 +190,15 @@ func onboardingCreate(ctx context.Context, repo store.Repo, selected selection, 
 		return onboardingFailed(result, err)
 	}
 	requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	c, err := onlineConnection(requestCtx, selected)
+	api, err := onlineConnection(requestCtx, selected)
 	var remote remoteIdentity
 	attempted := false
-	if err == nil && (c.Account != pending.Account || c.Server != pending.Server) {
+	if err == nil && (api.account != pending.Account || api.server != pending.Server) {
 		err = fmt.Errorf("pending creation origin/account differs from login")
 	}
 	if err == nil {
 		attempted = true
-		err = newAPI(c.Server, c.Token).request(requestCtx, "POST", "/api/organizations/"+pending.Organization+"/repos", pending.Payload, &remote)
+		err = api.request(requestCtx, "POST", "/api/organizations/"+pending.Organization+"/repos", pending.Payload, &remote)
 	}
 	cancel()
 	if err != nil {

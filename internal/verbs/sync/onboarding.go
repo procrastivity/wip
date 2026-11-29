@@ -276,7 +276,7 @@ func onboardingConnections() ([]selection, error) {
 	}
 	var out []selection
 	for name, c := range r.Connections {
-		out = append(out, selection{Connection: name, Server: c.Server, Account: c.Account, CredentialPresent: c.Token != ""})
+		out = append(out, selection{Connection: name, Server: c.Server, Account: c.Account, CredentialPresent: c.available()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Connection < out[j].Connection })
 	return out, nil

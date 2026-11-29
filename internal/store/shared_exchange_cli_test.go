@@ -419,6 +419,116 @@ type syncCLI struct {
 	config string
 }
 
+func TestLaravelAmpConnections(t *testing.T) {
+	f := startLaravelFixture(t)
+	f.stop()
+	f.env = append(f.env, "CACHE_STORE=database", "AMP_OIDC_AUDIENCE=urn:wip:test:amp")
+	f.php(t, "tests/Support/exchange-fixture.php", "amp-seed")
+	f.start(t)
+	// Reuse the real fixture/verifier with a synthetic key in its isolated DB
+	// cache, never change the production issuer/JWKS URL or mint real proofs.
+	helper := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$#\" = 4 ] && [ \"$1\" = orb ] && [ \"$2\" = id-token ] && [ \"$3\" = --audience ] && [ \"$4\" = urn:wip:test:amp ] || exit 2\nexec php %q amp-proof\n", filepath.Join(f.path, "tests/Support/exchange-fixture.php"))
+	if err := os.WriteFile(filepath.Join(helper, "amp"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	upstream, _ := url.Parse(f.base)
+	proxy := httputil.NewSingleHostReverseProxy(upstream)
+	var minted, puts, gets atomic.Int32
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		if resp.Request.URL.Path != "/api/amp/token" || resp.StatusCode != 201 {
+			return nil
+		}
+		minted.Add(1)
+		var token map[string]any
+		err := json.NewDecoder(resp.Body).Decode(&token)
+		_ = resp.Body.Close()
+		if err != nil {
+			return err
+		}
+		// Shorten only the advertised deadline to exercise proactive renewal
+		// deterministically, without changing the server's five-minute policy.
+		token["expires_at"] = time.Now().Add(15 * time.Second).Format(time.RFC3339)
+		raw, err := json.Marshal(token)
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		resp.ContentLength = int64(len(raw))
+		resp.Header.Set("Content-Length", fmt.Sprint(len(raw)))
+		return err
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/blobs/") {
+			if r.Method == "PUT" {
+				puts.Add(1)
+			} else if r.Method == "GET" {
+				gets.Add(1)
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	a, sa := exchangeHost(t)
+	b, sb := exchangeHost(t)
+	ca, cb := syncCLI{a, t.TempDir()}, syncCLI{b, t.TempDir()}
+	n := ca.matter(t, "Amp portable work")
+	content := labFillBytes(store.SpillThreshold+397, 'a')
+	if _, err := writesurface.WriteOnce(labCtx, sa, store.ActorHuman, a.repo, n.Locator, store.KindBrief, content); err != nil {
+		t.Fatal(err)
+	}
+	command := func(c syncCLI, ok bool, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(cliBinary(t), append([]string{"--json", "plumbing", "sync"}, args...)...)
+		cmd.Dir = c.host.dir
+		cmd.Env = append(f.env, "WIP_DB_PATH="+c.host.db, "HOME="+c.config, "XDG_CONFIG_HOME="+c.config, "PATH="+helper+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != ok {
+			t.Fatalf("Amp CLI %v: %v: %s", args, err, out)
+		}
+		if strings.Contains(string(out), `"Token"`) || strings.Contains(string(out), "eyJ") {
+			t.Fatal("credential appeared in command output")
+		}
+		return string(out)
+	}
+	for _, c := range []syncCLI{ca, cb} {
+		command(c, true, "login", "--auth", "amp", "--audience", "urn:wip:test:amp", "--server", server.URL, "--connection", "orb")
+		if c.status(t).Paired {
+			t.Fatal("login paired local work")
+		}
+		command(c, true, "pair", "--connection", "orb", "--org", f.Org, "--server-repo", f.Repo)
+	}
+	command(ca, true, "run")
+	before := minted.Load()
+	command(cb, true, "run")
+	// Existing inbox behavior discovers spilled-byte requirements on receipt;
+	// the next explicit pass fetches them, independently of authentication.
+	if status := cb.status(t); status.Categories.WaitingBytes != 1 {
+		t.Fatal("expected one newly discovered spilled-byte wait", status.Categories)
+	}
+	command(cb, true, "run")
+	if got, err := sb.Content(labCtx, n.ID, store.KindBrief); err != nil || !bytes.Equal(got, content) {
+		t.Fatal("Amp-authenticated binary transport changed content", err)
+	}
+	if puts.Load() == 0 || gets.Load() == 0 || minted.Load()-before < 3 {
+		t.Fatal("missing blob PUT/GET or in-pass renewal", puts.Load(), gets.Load(), minted.Load()-before)
+	}
+	for _, c := range []syncCLI{ca, cb} {
+		raw, err := os.ReadFile(filepath.Join(c.config, "wip/sync/credentials.json"))
+		if err != nil || strings.Contains(string(raw), "eyJ") || !strings.Contains(string(raw), `"Token":""`) {
+			t.Fatal("runtime credentials persisted", err)
+		}
+	}
+	command(ca, true, "logout", "--connection", "orb")
+	command(ca, false, "run")
+	command(ca, true, "login", "--auth", "amp", "--audience", "urn:wip:test:amp", "--server", server.URL, "--connection", "orb")
+	f.php(t, "tests/Support/exchange-fixture.php", "amp-revoke")
+	if out := command(ca, false, "run"); !strings.Contains(out, "unlinked or revoked") {
+		t.Fatal("account revocation failed to stop renewal", out)
+	}
+	if !ca.status(t).Paired {
+		t.Fatal("logout/revocation destroyed local binding")
+	}
+	t.Log("real Laravel/PostgreSQL with synthetic RSA proofs: named login, no implicit pairing, proactive JSON/blob renewal, exact spilled bytes, memory-only credentials, local logout/re-login and account revocation")
+}
+
 // Observe the public runner's actual wire bodies, including JSON string escaping.
 type exchangeBatchTransport struct {
 	bodies    [][]byte

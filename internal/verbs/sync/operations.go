@@ -15,11 +15,10 @@ type organizationRepos struct {
 }
 
 func discoverRepos(ctx context.Context, selected selection) ([]organizationRepos, error) {
-	c, err := onlineConnection(ctx, selected)
+	api, err := onlineConnection(ctx, selected)
 	if err != nil {
 		return nil, err
 	}
-	api := newAPI(c.Server, c.Token)
 	orgs, err := api.list(ctx, "/api/organizations")
 	if err != nil {
 		return nil, err
@@ -76,16 +75,15 @@ func applyPair(ctx context.Context, s *store.Store, repo string, selected select
 			return status, nil, err
 		}
 	}
-	c, err := onlineConnection(ctx, selected)
+	api, err := onlineConnection(ctx, selected)
 	if err != nil {
 		return status, nil, err
 	}
-	api := newAPI(c.Server, c.Token)
 	var destination json.RawMessage
 	if err := api.request(ctx, "GET", path, nil, &destination); err != nil {
 		return status, nil, err
 	}
-	status, err = s.PairExchangeConnectionAt(ctx, repo, selected.Server+path, selected.Connection, c.Account, generation.Repo, generation.Connection)
+	status, err = s.PairExchangeConnectionAt(ctx, repo, selected.Server+path, selected.Connection, api.account, generation.Repo, generation.Connection)
 	if err == nil {
 		err = api.request(ctx, "POST", path+"/origins", map[string]string{"installation_id": status.Binding.InstallationID}, nil)
 	}
@@ -123,13 +121,12 @@ func runBound(ctx context.Context, s *store.Store, repo string) (store.ExchangeS
 	if err != nil {
 		return status, err
 	}
-	c, err := onlineConnection(ctx, selected)
+	api, err := onlineConnection(ctx, selected)
 	if err != nil {
 		return status, err
 	}
-	if _, err := s.PairExchangeConnectionAt(ctx, repo, status.Binding.Endpoint, selected.Connection, c.Account, status.Generation, connectionGeneration); err != nil {
+	if _, err := s.PairExchangeConnectionAt(ctx, repo, status.Binding.Endpoint, selected.Connection, api.account, status.Generation, connectionGeneration); err != nil {
 		return status, err
 	}
-	api := newAPI(c.Server, c.Token)
-	return s.RunExchange(ctx, store.ExchangeClient{HTTP: api.http, Token: c.Token}, repo)
+	return s.RunExchange(ctx, store.ExchangeClient{HTTP: api.http, Token: api.token}, repo)
 }

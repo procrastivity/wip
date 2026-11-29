@@ -581,11 +581,19 @@ func addDeleteCommand(root *cobra.Command, streams *iostreams.Streams, write fun
 			return err
 		}
 		before := c
-		if err := c.identify(cmd.Context()); err != nil {
+		api, err := onlineConnection(cmd.Context(), selection{Connection: *connection, Server: c.Server, Account: c.Account})
+		if err != nil {
 			return err
 		}
+		if before.Account == "" {
+			// onlineConnection pins a legacy token's identity in the registry.
+			before, err = loadConnection(*connection, c.Server)
+			if err != nil {
+				return err
+			}
+		}
+		c.Account = api.account
 		path := "/api/organizations/" + org + "/repos/" + remote
-		api := newAPI(c.Server, c.Token)
 		var preview struct {
 			Repo    remoteIdentity `json:"repo"`
 			Changes int            `json:"changes"`
@@ -620,10 +628,11 @@ func addDeleteCommand(root *cobra.Command, streams *iostreams.Streams, write fun
 		if current != before {
 			return fmt.Errorf("sync: selected credential changed; repeat preview")
 		}
-		if err := current.identify(cmd.Context()); err != nil {
+		api, err = onlineConnection(cmd.Context(), selection{Connection: *connection, Server: c.Server, Account: c.Account})
+		if err != nil {
 			return err
 		}
-		if current.Account != c.Account {
+		if api.account != c.Account {
 			return fmt.Errorf("sync: authenticated account changed")
 		}
 		if err := api.request(cmd.Context(), "DELETE", path, nil, nil); err != nil {

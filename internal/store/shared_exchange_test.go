@@ -56,15 +56,22 @@ func startLaravelFixture(t *testing.T) *laravelFixture {
 		t.Fatal(err)
 	}
 	db := fmt.Sprintf("wip_exchange_%d_%d", os.Getpid(), time.Now().UnixNano())
-	cmd := exec.Command("createdb", "-h", "/var/run/postgresql", db)
+	host, port := os.Getenv("PGHOST"), os.Getenv("PGPORT")
+	if host == "" {
+		host = "/var/run/postgresql"
+	}
+	if port == "" {
+		port = "5432"
+	}
+	cmd := exec.Command("createdb", "-h", host, "-p", port, db)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("create disposable PostgreSQL database: %v %s", err, out)
 	}
-	t.Cleanup(func() { _ = exec.Command("dropdb", "-h", "/var/run/postgresql", "--force", db).Run() })
+	t.Cleanup(func() { _ = exec.Command("dropdb", "-h", host, "-p", port, "--force", db).Run() })
 	cacheDir := t.TempDir()
 	f := &laravelFixture{path: path, env: append(os.Environ(), "APP_ENV=testing", "APP_DEBUG=false",
 		"APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "APP_CONFIG_CACHE="+filepath.Join(cacheDir, "config.php"), "APP_ROUTES_CACHE="+filepath.Join(cacheDir, "routes.php"),
-		"DB_URL=", "DB_CONNECTION=pgsql", "DB_HOST=/var/run/postgresql", "DB_DATABASE="+db, "DB_USERNAME="+os.Getenv("USER"), "DB_PASSWORD=", "CACHE_STORE=array", "SESSION_DRIVER=database", "SESSION_SECURE_COOKIE=false", "QUEUE_CONNECTION=sync", "MAIL_MAILER=array")}
+		"DB_URL=", "DB_CONNECTION=pgsql", "DB_HOST="+host, "DB_PORT="+port, "DB_DATABASE="+db, "DB_USERNAME="+os.Getenv("USER"), "DB_PASSWORD=", "CACHE_STORE=array", "SESSION_DRIVER=database", "SESSION_SECURE_COOKIE=false", "QUEUE_CONNECTION=sync", "MAIL_MAILER=array")}
 	f.php(t, "artisan", "migrate", "--force", "--no-interaction")
 	if err := json.Unmarshal(f.php(t, "tests/Support/exchange-fixture.php", "seed"), f); err != nil {
 		t.Fatal("fixture seed JSON:", err)

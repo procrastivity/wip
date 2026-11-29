@@ -136,6 +136,10 @@ are separate and remain managed by `wip`. No mail or server settings are changed
 
 Run the helper's terminal/HTTP regression checks with `make test-registration`.
 
+For secret-free runtime Orb authentication, see [Wip connections in Amp Orbs](docs/amp-orbs.md)
+for the named Amp provider, trusted-browser approval, renewal and logout. This
+currently requires the matching unreleased Wip Cloud implementation.
+
 ## Transfer work offline
 
 Use `wip export` and `wip import` to move selected Matter snapshots and backlog

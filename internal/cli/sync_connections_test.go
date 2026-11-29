@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSyncRemoteRouting(t *testing.T) {
@@ -236,5 +237,329 @@ func TestSyncNamedCredentialConcurrency(t *testing.T) {
 	}
 	if winners != 1 || read()["work"].Token == "" || !reflect.DeepEqual(read()["personal"], initial["personal"]) {
 		t.Fatal("concurrent same-name login did not preserve one winner and other entries", winners)
+	}
+}
+
+func fakeAmp(t *testing.T) (string, string) {
+	t.Helper()
+	dir, calls := t.TempDir(), filepath.Join(t.TempDir(), "amp-calls")
+	script := `#!/bin/sh
+printf 'called\n' >> "$AMP_TEST_CALLS"
+if [ "$AMP_TEST_FAIL" = 1 ]; then
+  printf 'synthetic-proof-must-not-leak\n' >&2
+  exit 1
+fi
+[ "$#" = 4 ] && [ "$1" = orb ] && [ "$2" = id-token ] && [ "$3" = --audience ] && [ "$4" = urn:wip:test ] || exit 2
+printf 'synthetic-proof-%s\n' "$$"
+`
+	if err := os.WriteFile(filepath.Join(dir, "amp"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), "AMP_TEST_CALLS=" + calls
+}
+
+func TestSyncAmpNamedLifecycle(t *testing.T) {
+	dir, home := newGitRepo(t, "amp-auth"), t.TempDir()
+	path, calls := fakeAmp(t)
+	env := append(syncConfigEnv(home), path, calls, "WIP_DB_PATH="+filepath.Join(t.TempDir(), "local.db"))
+	var linked atomic.Bool
+	var account, exchanges, revokes, links, polls, reads, deletes atomic.Int32
+	account.Store(11)
+	var tokens, proofs sync.Map
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if strings.HasPrefix(r.URL.Path, "/api/amp/") {
+			if !strings.HasPrefix(auth, "synthetic-proof-") || r.Method != "POST" {
+				w.WriteHeader(401)
+				return
+			}
+			if _, used := proofs.LoadOrStore(auth, true); used {
+				w.WriteHeader(409)
+				return
+			}
+			switch r.URL.Path {
+			case "/api/amp/link-requests":
+				links.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]any{"request_id": "fixture-request", "comparison_code": "ABCD1234", "approval_url": "http://" + r.Host + "/account/connections/amp/authorize/fixture-request", "expires_at": time.Now().Add(time.Minute)})
+			case "/api/amp/link-requests/fixture-request/status":
+				if polls.Add(1) == 1 {
+					_, _ = fmt.Fprint(w, `{"status":"pending"}`)
+				} else {
+					linked.Store(true)
+					_, _ = fmt.Fprint(w, `{"status":"approved"}`)
+				}
+			case "/api/amp/token":
+				if !linked.Load() {
+					w.WriteHeader(403)
+					return
+				}
+				token := fmt.Sprintf("synthetic-wip-secret-%d", exchanges.Add(1))
+				tokens.Store(token, account.Load())
+				// Deliberately inside the renewal window, not a test-only limit
+				// in the client. Every later request must obtain fresh proof.
+				_ = json.NewEncoder(w).Encode(map[string]any{"token": token, "token_type": "Bearer", "expires_at": time.Now().Add(15 * time.Second)})
+			default:
+				w.WriteHeader(404)
+			}
+			return
+		}
+		id, ok := tokens.Load(auth)
+		if !ok || !linked.Load() {
+			w.WriteHeader(401)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/me":
+			_, _ = fmt.Fprintf(w, `{"id":%d}`, id)
+		case "/api/token":
+			tokens.Delete(auth)
+			revokes.Add(1)
+			w.WriteHeader(204)
+		case "/api/organizations":
+			reads.Add(1)
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"org-one"}],"next_page_url":null}`)
+		case "/api/organizations/org-one/repos":
+			reads.Add(1)
+			_, _ = fmt.Fprint(w, `{"data":[{"id":"repo-one"}],"next_page_url":null}`)
+		case "/api/organizations/org-one/repos/repo-one/deletion":
+			_, _ = fmt.Fprint(w, `{"repo":{"id":"repo-one","name":"Fixture"},"changes":0,"origins":0}`)
+		case "/api/organizations/org-one/repos/repo-one":
+			if deletes.Add(1) == 1 {
+				w.WriteHeader(401)
+			} else {
+				conn, _, err := w.(http.Hijacker).Hijack()
+				if err == nil {
+					_ = conn.Close()
+				}
+			}
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	command := func(args ...string) result {
+		return runInDir(t, dir, env, append([]string{"--json", "plumbing", "sync"}, args...)...)
+	}
+	login := []string{"login", "--auth", "amp", "--connection", "orb", "--server", server.URL, "--audience", "urn:wip:test"}
+	if r := command(login...); r.exitCode == 0 || !strings.Contains(r.stderr, "unlinked or revoked") || links.Load() != 0 {
+		t.Fatal("ordinary login must not silently initiate consent", r)
+	}
+	if r := command(append(login, "--link")...); r.exitCode != 0 || !strings.Contains(r.stderr, "ABCD1234") || strings.Contains(r.stdout+r.stderr, "synthetic-") {
+		t.Fatal(r)
+	}
+	read := func() []byte {
+		raw, err := os.ReadFile(syncCredentialFile(home))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "synthetic-") || !strings.Contains(string(raw), `"Account":"11"`) || !strings.Contains(string(raw), `"Provider":"amp"`) {
+			t.Fatal("provider metadata must pin account without persisting credentials")
+		}
+		return raw
+	}
+	initial := string(read())
+	if revokes.Load() != 1 {
+		t.Fatal("login verification token not revoked")
+	}
+	before := exchanges.Load()
+	if r := command("repos", "--connection", "orb"); r.exitCode != 0 || !strings.Contains(r.stdout, "repo-one") {
+		t.Fatal(r)
+	}
+	if exchanges.Load()-before < 3 || reads.Load() != 2 || string(read()) != initial {
+		t.Fatal("JSON requests did not renew in memory without changing the registry")
+	}
+	for i, message := range []string{"deletion not confirmed", "remote_outcome_unknown"} {
+		if r := command("repo", "delete", "--connection", "orb", "--org", "org-one", "--server-repo", "repo-one", "--yes"); r.exitCode == 0 || !strings.Contains(r.stderr, message) || deletes.Load() != int32(i+1) {
+			t.Fatal("administrative request was replayed after refusal or lost response", r)
+		}
+	}
+	// Offline reads/local work and logout do not even invoke a failing Amp.
+	callsPath := strings.TrimPrefix(calls, "AMP_TEST_CALLS=")
+	beforeCalls, _ := os.ReadFile(callsPath)
+	env = append(env, "AMP_TEST_FAIL=1")
+	if r := runInDir(t, dir, env, "init"); r.exitCode != 0 {
+		t.Fatal(r)
+	}
+	if r := runInDir(t, dir, env, "plumbing", "matter", "create", "--title", "Still offline with Amp unavailable"); r.exitCode != 0 {
+		t.Fatal(r)
+	}
+	for _, args := range [][]string{{"connections"}, {"status"}, {"run", "--dry-run"}, {"logout", "--connection", "orb"}} {
+		if r := command(args...); r.exitCode != 0 || strings.Contains(r.stdout+r.stderr, "synthetic-") {
+			t.Fatal(r)
+		}
+	}
+	afterCalls, _ := os.ReadFile(callsPath)
+	if string(beforeCalls) != string(afterCalls) {
+		t.Fatal("offline operation or logout invoked Amp")
+	}
+	if r := command("repos", "--connection", "orb"); r.exitCode == 0 || !strings.Contains(r.stderr, "login required") {
+		t.Fatal("logout renewed", r)
+	}
+	env = append(env, "AMP_TEST_FAIL=0")
+	account.Store(22)
+	if r := command(login...); r.exitCode == 0 || !strings.Contains(r.stderr, "differs from saved identity") {
+		t.Fatal("login rebound account", r)
+	}
+	read()
+	account.Store(11)
+	if r := command(login...); r.exitCode != 0 || links.Load() != 1 {
+		t.Fatal("new runtime should reuse association without consent", r)
+	}
+	account.Store(22)
+	previousReads := reads.Load()
+	if r := command("repos", "--connection", "orb"); r.exitCode == 0 || !strings.Contains(r.stderr, "differs from saved identity") || reads.Load() != previousReads {
+		t.Fatal("renewal crossed account boundary", r)
+	}
+	account.Store(11)
+	linked.Store(false)
+	if r := command("repos", "--connection", "orb"); r.exitCode == 0 || links.Load() != 1 {
+		t.Fatal("revocation was bypassed or re-link initiated automatically", r)
+	}
+	linked.Store(true)
+	env = append(env, "AMP_TEST_FAIL=1")
+	if r := command("repos", "--connection", "orb"); r.exitCode == 0 || !strings.Contains(r.stderr, "runtime Orb") || strings.Contains(r.stderr+r.stdout, "synthetic-proof") {
+		t.Fatal("Amp failure leaked credential or fell back", r)
+	}
+}
+
+func TestSyncAmpLogoutFencesActivePass(t *testing.T) {
+	for _, blockPath := range []string{"/api/amp/token", "/api/organizations"} {
+		t.Run(blockPath, func(t *testing.T) {
+			dir, home := newGitRepo(t, "amp-logout"), t.TempDir()
+			path, calls := fakeAmp(t)
+			env := append(syncConfigEnv(home), path, calls, "WIP_DB_PATH="+filepath.Join(t.TempDir(), "native.db"))
+			entered, released := make(chan struct{}), make(chan struct{})
+			var release sync.Once
+			defer release.Do(func() { close(released) })
+			var block atomic.Bool
+			var serial, repoReads atomic.Int32
+			var tokens sync.Map
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == blockPath && block.CompareAndSwap(true, false) {
+					close(entered)
+					<-released
+				}
+				if r.URL.Path == "/api/amp/token" {
+					token := fmt.Sprintf("synthetic-token-%d", serial.Add(1))
+					tokens.Store(token, true)
+					_ = json.NewEncoder(w).Encode(map[string]any{"token": token, "token_type": "Bearer", "expires_at": time.Now().Add(5 * time.Minute)})
+					return
+				}
+				token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+				if _, ok := tokens.Load(token); !ok {
+					w.WriteHeader(401)
+					return
+				}
+				switch r.URL.Path {
+				case "/api/me":
+					_, _ = fmt.Fprint(w, `{"id":11}`)
+				case "/api/token":
+					tokens.Delete(token)
+					w.WriteHeader(204)
+				case "/api/organizations":
+					_, _ = fmt.Fprint(w, `{"data":[{"id":"org"}],"next_page_url":null}`)
+				case "/api/organizations/org/repos":
+					repoReads.Add(1)
+					_, _ = fmt.Fprint(w, `{"data":[],"next_page_url":null}`)
+				default:
+					w.WriteHeader(404)
+				}
+			}))
+			defer func() {
+				release.Do(func() { close(released) })
+				server.Close()
+			}()
+			command := func(args ...string) result {
+				return runInDir(t, dir, env, append([]string{"--json", "plumbing", "sync"}, args...)...)
+			}
+			login := []string{"login", "--auth", "amp", "--connection", "orb", "--server", server.URL, "--audience", "urn:wip:test"}
+			if r := command(login...); r.exitCode != 0 {
+				t.Fatal(r)
+			}
+			block.Store(true)
+			resultCh := make(chan result, 1)
+			go func() { resultCh <- command("repos", "--connection", "orb") }()
+			select {
+			case <-entered:
+			case <-time.After(10 * time.Second):
+				t.Fatal("in-flight operation never reached barrier")
+			}
+			if r := command("logout", "--connection", "orb"); r.exitCode != 0 {
+				t.Fatal(r)
+			}
+			// The new enabled metadata is otherwise identical. A login generation
+			// is necessary to prevent an old pass reviving after logout/re-login.
+			if r := command(login...); r.exitCode != 0 {
+				t.Fatal(r)
+			}
+			release.Do(func() { close(released) })
+			if r := <-resultCh; r.exitCode == 0 || repoReads.Load() != 0 {
+				t.Fatal("old pass revived after logout/re-login", r)
+			}
+			if r := command("repos", "--connection", "orb"); r.exitCode != 0 || repoReads.Load() != 1 {
+				t.Fatal("new login cannot make independent progress", r)
+			}
+		})
+	}
+}
+
+func TestSyncAmpRefusals(t *testing.T) {
+	for _, scenario := range []string{"old-server", "redirect", "invalid-metadata", "wrong-browser-origin", "denied", "expired", "insecure-origin"} {
+		t.Run(scenario, func(t *testing.T) {
+			dir, home := newGitRepo(t, "amp-refusal"), t.TempDir()
+			path, calls := fakeAmp(t)
+			env := append(syncConfigEnv(home), path, calls)
+			var forwarded atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { forwarded.Add(1) }))
+			defer target.Close()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch scenario {
+				case "old-server":
+					w.WriteHeader(404)
+				case "redirect":
+					http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+				case "invalid-metadata":
+					_, _ = fmt.Fprint(w, `{"token":"synthetic-response-secret","token_type":"Bearer","expires_at":"synthetic-response-secret"}`)
+				default:
+					if strings.HasSuffix(r.URL.Path, "/status") {
+						_, _ = fmt.Fprintf(w, `{"status":%q}`, scenario)
+						return
+					}
+					origin := "http://" + r.Host
+					if scenario == "wrong-browser-origin" {
+						origin = target.URL
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"request_id": "fixture", "comparison_code": "TESTCODE", "approval_url": origin + "/account/connections/amp/authorize/fixture", "expires_at": time.Now().Add(time.Minute)})
+				}
+			}))
+			defer server.Close()
+			origin := server.URL
+			if scenario == "insecure-origin" {
+				origin = "http://not-loopback.invalid"
+			}
+			args := []string{"--json", "plumbing", "sync", "login", "--connection", "orb", "--server", origin, "--auth", "amp", "--audience", "urn:wip:test"}
+			if scenario == "denied" || scenario == "expired" || scenario == "wrong-browser-origin" {
+				args = append(args, "--link")
+			}
+			r := runInDir(t, dir, env, args...)
+			if r.exitCode == 0 || forwarded.Load() != 0 || strings.Contains(r.stdout+r.stderr, "synthetic-") {
+				t.Fatal("refusal leaked credentials, followed redirect or enabled a connection", r)
+			}
+			if scenario == "old-server" && !strings.Contains(r.stderr, "does not support Amp") {
+				t.Fatal("old-server error was not actionable", r)
+			}
+			if scenario == "wrong-browser-origin" && strings.Contains(r.stderr, target.URL) {
+				t.Fatal("untrusted browser approval URL was displayed", r)
+			}
+			if scenario == "insecure-origin" {
+				_, err := os.Stat(strings.TrimPrefix(calls, "AMP_TEST_CALLS="))
+				if !os.IsNotExist(err) || !strings.Contains(r.stderr, "require HTTPS") {
+					t.Fatal("insecure origin reached proof acquisition", r, err)
+				}
+			}
+			if _, err := os.Stat(syncCredentialFile(home)); !os.IsNotExist(err) {
+				t.Fatal("refusal saved a connection", err)
+			}
+		})
 	}
 }
