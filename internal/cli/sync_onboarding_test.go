@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 	syncverb "github.com/procrastivity/wip/internal/verbs/sync"
 )
 
 func TestSyncOrbBootstrap(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, mode := range []string{"unique", "duplicate", "no-match", "partial", "unlinked", "first-sync-fails", "invalid-primary"} {
 		t.Run(mode, func(t *testing.T) {
 			workspace, home := t.TempDir(), t.TempDir()
@@ -200,6 +202,7 @@ func TestSyncOrbBootstrap(t *testing.T) {
 }
 
 func TestSyncInitSyncTimeout(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, tc := range []struct {
 		name, timeout, wantError string
 		cancelParent             bool
@@ -299,6 +302,7 @@ func TestSyncInitSyncTimeout(t *testing.T) {
 }
 
 func TestSyncInitOnboarding(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, mode := range []string{"auto", "ask", "disabled", "duplicate", "wrong-org", "no-match", "partial", "missing-scope", "invalid-mode", "first-sync-fails"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, home := newGitRepo(t, "onboarding"), t.TempDir()
@@ -460,6 +464,7 @@ func TestSyncInitOnboarding(t *testing.T) {
 }
 
 func TestSyncInitPromptedOnboarding(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, mode := range []string{"create", "lost-create-response", "registration-fails", "reset-during-create", "reset-restored-request", "join", "search"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, home := newGitRepo(t, "prompted"), t.TempDir()

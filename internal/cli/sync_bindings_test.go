@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 func TestSyncBindingsEmpty(t *testing.T) {
@@ -94,6 +95,7 @@ func TestSyncBindingsLegacySchema(t *testing.T) {
 }
 
 func TestSyncBindingsInventory(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	home, outside := t.TempDir(), t.TempDir()
 	path := filepath.Join(home, "selected.db")
 	env := append(syncConfigEnv(home), "WIP_DB_PATH="+path)

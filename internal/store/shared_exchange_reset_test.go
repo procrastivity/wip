@@ -20,9 +20,11 @@ import (
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 func TestExchangeForgetLateResponse(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, phase := range []string{"upload", "download"} {
 		t.Run(phase, func(t *testing.T) {
 			p, s := exchangeHost(t)
@@ -198,6 +200,7 @@ func TestExchangeForgetLegacyAndInitialPair(t *testing.T) {
 }
 
 func TestLaravelConnectionResetCLI(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	f := startLaravelFixture(t)
 	target, err := url.Parse(f.base)
 	if err != nil {

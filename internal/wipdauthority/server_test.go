@@ -13,9 +13,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 func TestServerHealthIsStatelessAndOnlyExposesProcessReadiness(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +104,7 @@ func TestServerHealthIsStatelessAndOnlyExposesProcessReadiness(t *testing.T) {
 }
 
 func TestNewServerRejectsCertificateNotBoundToExplicitProfile(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +131,7 @@ func TestNewServerRejectsCertificateNotBoundToExplicitProfile(t *testing.T) {
 }
 
 func TestServerRejectsTLSWithoutHTTP2ALPN(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

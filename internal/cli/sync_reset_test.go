@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 func resetPTY(t *testing.T, dir string, env []string, answer string, args ...string) string {
@@ -71,6 +72,7 @@ func resetRead(t *testing.T, path string) string {
 }
 
 func TestSyncConnectionForget(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, mode := range []string{"saved", "missing", "legacy", "retry", "pending-only"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, home := newGitRepo(t, "reset"), t.TempDir()
@@ -332,6 +334,7 @@ func TestSyncConnectionForget(t *testing.T) {
 }
 
 func TestSyncRepoDelete(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, mode := range []string{"success", "decline", "lost", "lost-absent", "404", "403", "401", "delete404", "delete403", "500", "non204", "wrong-account", "replacement"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, home := newGitRepo(t, "remote-delete"), t.TempDir()
@@ -471,6 +474,7 @@ func TestSyncRepoDelete(t *testing.T) {
 // Hash calculation is deliberately independent of reset implementation; a
 // missing saved entry is tested above rather than represented by an empty token.
 func TestSyncForgetPendingJournalBlocksLogin(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	dir, home := newGitRepo(t, "pending-reset"), t.TempDir()
 	credential := syncCredentialFile(home)
 	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(`{"Server":"","Account":"","Token":""}`)))

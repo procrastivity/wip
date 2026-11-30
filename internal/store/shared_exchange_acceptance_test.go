@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
 
@@ -1717,6 +1718,7 @@ func TestLaravelExchangeServerBlobMissingOrCorrupt(t *testing.T) {
 // answering every route proves each call fails honestly on the redirect
 // itself while the target records zero hits.
 func TestExchangeClientNeverFollowsRedirects(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	var mu sync.Mutex
 	var edgeHits, targetHits int
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
