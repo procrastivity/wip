@@ -31,9 +31,9 @@ personal values take precedence. Installation hooks are still per primary projec
 | `WIP_AMP_AUDIENCE` | Exactly the deployment's server-side `AMP_OIDC_AUDIENCE` |
 
 `sync bootstrap` reads these variables as defaults for **new** pairings. Other
-commands below pass them explicitly. Keep the installation version pin in the
-setup script or project configuration, not personal variables (which are absent
-during shared setup). The audience is a public identifier, not a password and
+commands below pass them explicitly. Consumer projects follow the latest published
+release using the lifecycle hooks below; no personal version variable is needed
+during shared setup. The audience is a public identifier, not a password and
 not an access grant. Wip still requires an explicitly approved account association.
 This release grants the linked Wip account's existing permissions account-wide;
 Amp project/repository configuration is not an authorization filter.
@@ -54,31 +54,62 @@ coordinating server configuration and named client connections.
 
 ## Install the binary, without authenticating during project setup
 
-For a consumer project's `.agents/setup`, pin **both** the installer and binary
-to the same reviewed published release:
+Consumer projects check GitHub's latest published release during setup and on
+each activation/resume. They do not poll while the Orb runs continuously. Install
+the released binary using curl, not Nix or a source build. The updater resolves
+one release tag and uses that exact tag for both installer and binary, avoiding
+a race if a new release appears during installation.
 
-```sh
-WIP_RELEASE=v0.3.3
-installer="$(mktemp)"
-curl --proto '=https' --tlsv1.2 -fsSL \
-  "https://raw.githubusercontent.com/procrastivity/wip/${WIP_RELEASE}/scripts/install.sh" \
-  -o "$installer"
-WIP_VERSION="$WIP_RELEASE" WIP_INSTALL_DIR="$HOME/.local/bin" sh "$installer"
-rm -f "$installer"
-export PATH="$HOME/.local/bin:$PATH"
-touch "$HOME/.bash_profile"
-path_line='export PATH="$HOME/.local/bin:$PATH"'
-if ! grep -Fqx "$path_line" "$HOME/.bash_profile"; then
-  printf '\n%s\n' "$path_line" >> "$HOME/.bash_profile"
+Save this executable Bash script as `.agents/update-wip` in the primary repository:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+mkdir -p "$HOME/.cache/wip"
+exec 9>"$HOME/.cache/wip/orb-update.lock"
+flock -n 9 || exit 0
+release_url="$(curl --proto '=https' --tlsv1.2 -fsS --connect-timeout 5 --max-time 10 \
+  -o /dev/null -w '%{redirect_url}' https://github.com/procrastivity/wip/releases/latest)"
+case "$release_url" in
+  https://github.com/procrastivity/wip/releases/tag/?*) version="${release_url#https://github.com/procrastivity/wip/releases/tag/}" ;;
+  *) printf 'Could not resolve the latest Wip release.\n' >&2; exit 1 ;;
+esac
+installed="$("$HOME/.local/bin/wip" version 2>/dev/null || true)"
+if [[ "$installed" == "wip version $version ("* ]]; then
+  printf 'Wip %s is current.\n' "$version"
+  exit 0
 fi
-command -v wip
-wip version
+
+installer="$(mktemp)"
+trap 'rm -f "$installer"' EXIT
+curl --proto '=https' --tlsv1.2 -fsSL --connect-timeout 5 --max-time 10 \
+  "https://raw.githubusercontent.com/procrastivity/wip/$version/scripts/install.sh" \
+  -o "$installer"
+timeout 40s env WIP_VERSION="$version" WIP_INSTALL_DIR="$HOME/.local/bin" sh "$installer"
+"$HOME/.local/bin/wip" version
 ```
 
-Persist that PATH in the consumer project's normal shell configuration. The
+From `.agents/setup`, invoke it with a total timeout and keep failure nonblocking:
+
+```sh
+if ! timeout 60s .agents/update-wip; then
+  printf 'warning: Wip update unavailable; keeping any existing binary\n' >&2
+fi
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Mark the updater executable (`chmod +x .agents/update-wip`). An already-current
+binary skips installer and binary downloads. A nonblocking lock prevents parallel
+updates, and failures warn without replacing a usable installation. The
 installer verifies same-release SHA256 checksums and replaces the binary
 atomically. Checksums do not independently authenticate a compromised publisher.
-Update by deliberately changing the pin, not by fetching latest on every resume.
+Following latest trusts future Wip releases; projects requiring reviewed upgrades
+can instead deliberately pin both installer and binary to the same release.
+
+Persist `$HOME/.local/bin` on PATH using the project's existing shell setup and
+repair it during resume, after Amp applies the thread environment. Do not rely
+solely on shell-profile changes made in shared setup snapshots.
 For development of a version that is not yet released, build the exact checkout
 with `go build -o "$HOME/.local/bin/wip" ./cmd/wip` instead. Wip's own
 `.agents/setup` builds and installs its checked-out
@@ -91,6 +122,24 @@ linking/login belongs in a running thread. No Wip credential cache should enter
 a shared setup snapshot. Only the primary repository's lifecycle hooks run;
 additional repositories do not need their own Wip installation hooks.
 See [Amp's lifecycle documentation](https://ampcode.com/docs/orbs/customizing).
+
+## Configure a new Amp project
+
+Configure the hooks once on the **primary** project, preserving existing setup
+and resume behavior. Either commit `.agents/update-wip`, the setup invocation
+above and the resume integration below, or use the project's **Orb → Pre-setup
+Script** setting to install Wip and generate the updater/resume files. Generated
+files should be excluded with `.git/info/exclude`; do not overwrite tracked hooks.
+If the project already has a pre-setup script, extend it rather than replacing it.
+
+Reuse the personal deployment variables above and the existing approved Amp/Wip
+account association. Additional repositories need no lifecycle hooks. Setup only
+installs; runtime resume authenticates and runs the explicitly selected best-effort
+pairing/sync policy. A new Orb does not need browser approval again unless the
+association has been revoked. Initial linking still requires the browser flow below.
+
+Amp refreshes project snapshots when base-branch hooks or project pre-setup settings
+change. This prepares future Orbs; it does not update an existing Orb's checkout.
 
 ## First runtime: explicitly link and log in
 
@@ -147,12 +196,19 @@ the existing operation's retry/reconciliation behavior for unknown outcomes.
 ## Best-effort initialization and sync on activation/wake
 
 After account-wide browser approval, add this to the **primary** repository's
-`.agents/resume`, preserving its existing work:
+`.agents/resume`, preserving its existing work and failure status. Run from the
+primary repository root. If an existing hook can exit early, integrate this so
+that it still runs (for example, with an EXIT trap that preserves that status):
 
 ```sh
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/.cache/wip"
+if ! timeout 60s .agents/update-wip >> "$HOME/.cache/wip/orb-update.log" 2>&1; then
+  printf 'warning: Wip update unavailable; keeping any existing binary (see ~/.cache/wip/orb-update.log)\n' >&2
+fi
 if [ -n "${WIP_SERVER:-}" ] && [ -n "${WIP_AMP_AUDIENCE:-}" ]; then
-  if ! "$HOME/.local/bin/wip" plumbing sync bootstrap; then
-    printf 'warning: Wip bootstrap unavailable; continuing Orb startup\n' >&2
+  if ! "$HOME/.local/bin/wip" plumbing sync bootstrap >> "$HOME/.cache/wip/orb-bootstrap.log" 2>&1; then
+    printf 'warning: Wip bootstrap unavailable; continuing Orb startup (see ~/.cache/wip/orb-bootstrap.log)\n' >&2
   fi
 fi
 ```
@@ -200,12 +256,35 @@ These are separate bounds, not a ten-second completion guarantee. Wip's own
 resume hook writes progress and results to `~/.cache/wip/orb-bootstrap.log` and
 does not run bootstrap unless both deployment variables are set.
 
-This release wires Wip's own primary-project hooks. Other Amp projects still need
-the installation/resume snippets once per primary project; additional repos need
-neither. There is no documented personal-global lifecycle hook enabled by this
-work. Existing running Orbs do not rerun setup merely because a release exists;
-update the pin and let setup rebuild for new Orbs, or install explicitly in an
-existing Orb. No installation or interactive linking belongs in resume.
+Consumer hooks update before bootstrap and still attempt bootstrap if the update
+fails. Logs are `~/.cache/wip/orb-update.log` and
+`~/.cache/wip/orb-bootstrap.log`. The update is bounded to 60 seconds separately
+from bootstrap. This explicitly selected latest-release check is the exception to
+keeping software installation in setup; no interactive linking belongs in resume.
+No personal-global lifecycle hook is enabled by this integration.
+
+## Update an existing Orb
+
+An Orb with the current hooks checks for updates automatically when activated or
+resumed. To update only its binary now, run from the primary repository root:
+
+```sh
+timeout 60s .agents/update-wip
+"$HOME/.local/bin/wip" version
+```
+
+This does not pull Git changes, initialize projects or sync Wip data. To explicitly
+attempt initialization, unique-match pairing and one sync pass afterward:
+
+```sh
+"$HOME/.local/bin/wip" plumbing sync bootstrap
+```
+
+Waking an old Orb runs its existing hooks; it does not pull new hooks from Git.
+If the updater is missing or still pinned, integrate the current hooks into that
+Orb while preserving local work and existing lifecycle behavior. Do not blindly
+pull over an in-progress checkout or rerun the entire project setup just to update
+Wip. Updating the binary alone does not install future update/resume hooks.
 
 ## Local logout versus account-wide revocation
 
