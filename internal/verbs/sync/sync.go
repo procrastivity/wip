@@ -53,6 +53,31 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 		surface.Annotate(cmd, surface.Plumbing)
 		root.AddCommand(cmd)
 	}
+	var bootstrapAudience string
+	bootstrapCmd := &cobra.Command{Use: "bootstrap [directory...]", Short: "best-effort Orb init, unique account-wide remote match and one sync pass per checkout", Long: "Explicitly opt into unattended pairing through an Amp connection. With no directories, process the current directory and Git checkouts immediately under ../repos. Existing bindings, pauses, forget holds and local logout are retained. Never requests browser consent or creates server Repos. Per-checkout failures warn and continue; ordinary init and its routing policy are unchanged.", RunE: func(cmd *cobra.Command, args []string) error {
+		if repo != "" {
+			return fmt.Errorf("bootstrap initializes directories; --repo does not apply")
+		}
+		name := connection
+		if name == "" {
+			name = "orb"
+		}
+		origin := server
+		if origin == "" {
+			origin = os.Getenv("WIP_SERVER")
+		}
+		audience := bootstrapAudience
+		if audience == "" {
+			audience = os.Getenv("WIP_AMP_AUDIENCE")
+		}
+		results, err := bootstrap(cmd.Context(), store.ActorFor(cliflags.FromContext(cmd.Context()).AsRole), args, name, origin, audience, streams.Err)
+		if err != nil {
+			return err
+		}
+		return write(cmd, results)
+	}}
+	bootstrapCmd.Flags().StringVar(&bootstrapAudience, "audience", "", "exact AMP_OIDC_AUDIENCE; defaults to WIP_AMP_AUDIENCE")
+	add(bootstrapCmd)
 	var email, passwordFile, auth, audience string
 	var link bool
 	loginCmd := &cobra.Command{Use: "login", Short: "authenticate a named connection through Laravel or Amp workload identity", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {

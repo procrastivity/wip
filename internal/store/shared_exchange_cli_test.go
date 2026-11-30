@@ -516,6 +516,28 @@ func TestLaravelAmpConnections(t *testing.T) {
 			t.Fatal("runtime credentials persisted", err)
 		}
 	}
+	// A fresh Orb needs only its existing account association: bootstrap
+	// initializes, logs in without linking, matches the remote and syncs.
+	fixtureHTTP(t, "PATCH", f.endpoint(), f.Owner, map[string]string{"remote_url": "https://github.com/Team/Bootstrap.git"}, 200)
+	cc := syncCLI{labPair{dir: t.TempDir(), db: filepath.Join(t.TempDir(), "bootstrap.db")}, t.TempDir()}
+	if out, err := exec.Command("git", "init", "--quiet", cc.host.dir).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	if out, err := exec.Command("git", "-C", cc.host.dir, "remote", "add", "origin", "git@GitHub.COM:Team/Bootstrap.git").CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	for range 2 {
+		if out := command(cc, true, "bootstrap", "--server", server.URL, "--audience", "urn:wip:test:amp", cc.host.dir); !strings.Contains(out, `"state":"synced"`) {
+			t.Fatal("fresh/repeated bootstrap did not complete a pass", out)
+		}
+	}
+	if status := cc.status(t); !status.Active || status.Binding.Endpoint != server.URL+"/api/organizations/"+f.Org+"/repos/"+f.Repo {
+		t.Fatal("bootstrap selected the wrong destination", status)
+	}
+	sc := labOpen(t, cc.host.db)
+	if got, err := sc.Content(labCtx, n.ID, store.KindBrief); err != nil || !bytes.Equal(got, content) {
+		t.Fatal("bootstrap did not receive exact portable content", err)
+	}
 	command(ca, true, "logout", "--connection", "orb")
 	command(ca, false, "run")
 	command(ca, true, "login", "--auth", "amp", "--audience", "urn:wip:test:amp", "--server", server.URL, "--connection", "orb")
@@ -526,7 +548,7 @@ func TestLaravelAmpConnections(t *testing.T) {
 	if !ca.status(t).Paired {
 		t.Fatal("logout/revocation destroyed local binding")
 	}
-	t.Log("real Laravel/PostgreSQL with synthetic RSA proofs: named login, no implicit pairing, proactive JSON/blob renewal, exact spilled bytes, memory-only credentials, local logout/re-login and account revocation")
+	t.Log("real Laravel/PostgreSQL with synthetic RSA proofs: named login, no implicit pairing, proactive JSON/blob renewal, exact spilled bytes, memory-only credentials, fresh/repeated remote-matching bootstrap, local logout/re-login and account revocation")
 }
 
 // Observe the public runner's actual wire bodies, including JSON string escaping.

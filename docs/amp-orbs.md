@@ -2,9 +2,9 @@
 
 Amp authentication is an explicit named-connection provider. It does not change
 ordinary offline Wip use, require Amp for password connections, pair projects,
-upload work during login, or start a background sync loop. This feature currently
-requires the matching, unreleased Wip Cloud Amp implementation as well as this CLI.
-Do not assume a published release or the public preview deployment has it yet.
+upload work during login, or start a background sync loop. It requires a Wip
+Cloud deployment with Amp authentication enabled and a matching audience.
+The bootstrap command described below is included starting with Wip v0.3.3.
 
 ## What gets configured on the Amp side
 
@@ -21,18 +21,20 @@ captures it in memory and sends it only to the selected Wip origin. Do not enabl
 shell tracing, paste proofs into threads, or save them in setup scripts/snapshots.
 See [Amp's official OIDC documentation](https://ampcode.com/docs/orbs/handling-secrets#oidc).
 
-In the Amp project's environment-variable settings, optionally set these
-**non-secret** values for convenience:
+In Amp's personal environment-variable settings, set these **non-secret** values
+to reuse your deployment across projects. Project/workspace values also work;
+personal values take precedence. Installation hooks are still per primary project.
 
 | Variable | Value |
 | --- | --- |
 | `WIP_SERVER` | The trusted HTTPS Wip deployment origin, without a path |
 | `WIP_AMP_AUDIENCE` | Exactly the deployment's server-side `AMP_OIDC_AUDIENCE` |
-| `WIP_RELEASE` | An exact published release tag that includes this feature, once available |
 
-These are examples used by the commands below, not environment variables Wip
-automatically reads. The audience is a public identifier, not a password and not
-an access grant. Wip still requires an explicitly approved account association.
+`sync bootstrap` reads these variables as defaults for **new** pairings. Other
+commands below pass them explicitly. Keep the installation version pin in the
+setup script or project configuration, not personal variables (which are absent
+during shared setup). The audience is a public identifier, not a password and
+not an access grant. Wip still requires an explicitly approved account association.
 This release grants the linked Wip account's existing permissions account-wide;
 Amp project/repository configuration is not an authorization filter.
 
@@ -52,11 +54,11 @@ coordinating server configuration and named client connections.
 
 ## Install the binary, without authenticating during project setup
 
-For a consumer project's setup script, pin **both** the installer and binary to
-the same reviewed published release. Replace the placeholders before use:
+For a consumer project's `.agents/setup`, pin **both** the installer and binary
+to the same reviewed published release:
 
 ```sh
-: "${WIP_RELEASE:?Set an exact published tag containing Amp authentication}"
+WIP_RELEASE=v0.3.3
 installer="$(mktemp)"
 curl --proto '=https' --tlsv1.2 -fsSL \
   "https://raw.githubusercontent.com/procrastivity/wip/${WIP_RELEASE}/scripts/install.sh" \
@@ -64,6 +66,11 @@ curl --proto '=https' --tlsv1.2 -fsSL \
 WIP_VERSION="$WIP_RELEASE" WIP_INSTALL_DIR="$HOME/.local/bin" sh "$installer"
 rm -f "$installer"
 export PATH="$HOME/.local/bin:$PATH"
+touch "$HOME/.bash_profile"
+path_line='export PATH="$HOME/.local/bin:$PATH"'
+if ! grep -Fqx "$path_line" "$HOME/.bash_profile"; then
+  printf '\n%s\n' "$path_line" >> "$HOME/.bash_profile"
+fi
 command -v wip
 wip version
 ```
@@ -72,15 +79,18 @@ Persist that PATH in the consumer project's normal shell configuration. The
 installer verifies same-release SHA256 checksums and replaces the binary
 atomically. Checksums do not independently authenticate a compromised publisher.
 Update by deliberately changing the pin, not by fetching latest on every resume.
-For local development of these unshipped changes, build this exact checkout with
-`go build -o "$HOME/.local/bin/wip" ./cmd/wip` instead of pretending a release
-already contains them. Binary installation is separate from `wip install`, which
+For development of a version that is not yet released, build the exact checkout
+with `go build -o "$HOME/.local/bin/wip" ./cmd/wip` instead. Wip's own
+`.agents/setup` builds and installs its checked-out
+source instead. Binary installation is separate from `wip install`, which
 projects harness skills.
 
 Do not authenticate in project setup/pre-setup: Amp's setup proofs lack the user
 and thread claims required by Wip. Installation may run there; personal account
 linking/login belongs in a running thread. No Wip credential cache should enter
-a shared setup snapshot. No consumer setup/resume script is changed by this work.
+a shared setup snapshot. Only the primary repository's lifecycle hooks run;
+additional repositories do not need their own Wip installation hooks.
+See [Amp's lifecycle documentation](https://ampcode.com/docs/orbs/customizing).
 
 ## First runtime: explicitly link and log in
 
@@ -109,10 +119,11 @@ proof, Wip access token or refresh token. Login revokes its verification token.
 
 An already approved Amp user needs no new browser consent per project/thread.
 In a new Orb with no saved connection, run the same login command **without**
-`--link`. Use the same trusted origin and audience. Do not put automatic login in
-resume: that would undo an intentional local logout. A resumed Orb with an
-enabled saved connection needs no login; its next explicit online operation mints
-fresh runtime identity.
+`--link`. Use the same trusted origin and audience. Do not unconditionally run
+login in resume: that would undo an intentional local logout. The bootstrap below
+logs in only when the selected name has **no saved entry**. A resumed Orb with an
+enabled saved connection needs no login; its next online operation mints fresh
+runtime identity.
 
 ```sh
 wip plumbing sync connections --json
@@ -121,8 +132,9 @@ wip plumbing sync repos --connection orb --json
 
 Connections/status/bindings and ordinary local work remain offline; configured
 authentication is not a claim that access is currently valid. Pairing remains
-the only project-sync opt-in. Select stable IDs from discovery, then explicitly
-pair/run using the existing workflow. Logging in alone never pairs or syncs.
+the only project-sync opt-in. Either select stable IDs and explicitly pair/run,
+or opt into the unattended unique-match policy below. Logging in alone never
+pairs or syncs.
 
 Each online invocation gets a temporary Wip token. During a long operation,
 JSON and blob requests renew before the token's deadline (30-second margin),
@@ -131,6 +143,69 @@ only in that process. Missing Amp, incompatible servers, denied/revoked access,
 redirects and account mismatch fail closed: no password/account fallback and no
 automatic replay of an administrative write after a 401 or lost response. Use
 the existing operation's retry/reconciliation behavior for unknown outcomes.
+
+## Best-effort initialization and sync on activation/wake
+
+After account-wide browser approval, add this to the **primary** repository's
+`.agents/resume`, preserving its existing work:
+
+```sh
+if [ -n "${WIP_SERVER:-}" ] && [ -n "${WIP_AMP_AUDIENCE:-}" ]; then
+  if ! "$HOME/.local/bin/wip" plumbing sync bootstrap; then
+    printf 'warning: Wip bootstrap unavailable; continuing Orb startup\n' >&2
+  fi
+fi
+```
+
+That invocation is an explicit opt-in to automatic pairing of unique matches
+across **all accessible organizations** on the selected Wip account, not an
+organization allowlist or repository attestation from Amp. It uses named
+connection `orb` by default; pass `--connection amp-preview` to reuse a different
+existing name. It never rewrites configured connection/route definitions.
+Ordinary `wip init` and its existing scoped onboarding policy are unchanged.
+
+With no directory arguments, bootstrap processes the current directory first,
+then Git checkouts immediately under `../repos/`, including paths with spaces
+and linked worktrees (`.git` files). Explicit directory arguments replace that
+inventory. For each checkout it:
+
+1. Runs the same local initialization as `wip init`, independently of network
+   availability. The usual identity remote is `origin`; it does not guess another
+   remote or change an already-adopted identity.
+2. Retains paused bindings and connection-forget holds without contacting Cloud.
+   An active existing binding gets one pass at its retained server/account,
+   regardless of changed bootstrap defaults; its connection's logout still wins.
+3. For an unpaired remote-bearing Repo, obtains the named Amp connection only if
+   its entry is absent, without `--link`. Existing provider/audience/account
+   choices and logged-out entries are never replaced automatically.
+4. Completes paginated discovery across the account. Exactly one normalized
+   remote match is paired and gets one sync pass. No match, multiple matches or
+   partial lookup leaves it local with a warning. No server Repo is created.
+5. Warns and continues after a checkout's init/login/pair/sync failure. Pairing
+   survives a failed first pass, so the next activation retries transfer against
+   the same destination, not discovery or creation. Pending creation must be
+   reconciled interactively, never replaced by another destination.
+
+Per-checkout warnings are reported in stderr and the JSON result array and do
+not make bootstrap exit nonzero. Invocation/storage/lock errors can exit nonzero;
+the hook's wrapper still lets Orb startup continue. `--json` produces the same
+per-checkout results without interleaving progress. Concurrent bootstrap calls
+for the same credential location skip while an earlier invocation holds its OS
+lock; a crashed process releases the lock automatically.
+
+Keep the hook foreground. Amp stops waiting after ten seconds but leaves it
+running. Login, discovery and pairing each have 30-second contexts; each pass
+defaults to two minutes, configurable with `sync.onboarding.sync_timeout`.
+These are separate bounds, not a ten-second completion guarantee. Wip's own
+resume hook writes progress and results to `~/.cache/wip/orb-bootstrap.log` and
+does not run bootstrap unless both deployment variables are set.
+
+This release wires Wip's own primary-project hooks. Other Amp projects still need
+the installation/resume snippets once per primary project; additional repos need
+neither. There is no documented personal-global lifecycle hook enabled by this
+work. Existing running Orbs do not rerun setup merely because a release exists;
+update the pin and let setup rebuild for new Orbs, or install explicitly in an
+existing Orb. No installation or interactive linking belongs in resume.
 
 ## Local logout versus account-wide revocation
 
