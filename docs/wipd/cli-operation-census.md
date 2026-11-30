@@ -261,7 +261,7 @@ name the normal drafts, not every projection side effect already noted above.
 | dependencies | `internal/writesurface/depend.go:42` add; `:75` remove |
 | lifecycle | `internal/writesurface/lifecycle.go:97` start cascade; `:158` finish/cancel/pause/resume; on a sealing transition with an associated live anonymous Batch, the current direct legacy Matter-finish writer may append `batch.swept`. Target M6 authority finish does not inline-sweep. |
 | gates | `internal/writesurface/gate.go:231` dismiss; `:363` close; on a sealing transition with an associated live anonymous Batch, current direct legacy writers may append `batch.swept`. Target M6 authority gate mutations do not inline-sweep. |
-| references | `internal/writesurface/bind.go:20` bind; `:43` unbind; `:62` rebind |
+| references | `internal/writesurface/bind.go:23` bind; `:49` unbind; `:71` rebind |
 | backlog | `internal/writesurface/backlog.go:50` add/optional auto-delegate; `:102` plan; `:126` decline; `:145` delegate; `:197` confirm tracker creation |
 | batches | `internal/writesurface/batch.go:36` named create; `:55` anonymous create; `:86` join; `:118` leave; `:154` dismiss |
 | roles | `internal/writesurface/role.go:96` spawn; `:146` close |
