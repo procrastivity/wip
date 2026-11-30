@@ -158,6 +158,28 @@ make check        # lint + test
 make hooks        # pre-commit, both stages
 ```
 
+### Tests without loopback TCP
+
+Some workstation intrusion-detection tools flag tests that open loopback TCP
+ports, and then block real localhost connections for a period. When that
+happens, set `WIP_TEST_SKIP_TCP=1` for local runs:
+
+```
+WIP_TEST_SKIP_TCP=1 make check
+```
+
+- The variable skips the tests that open a loopback TCP listener: 17 sync and
+  transfer tests in `internal/cli`, 81 in `internal/wipdauthority` and 26 in
+  `internal/wipdseed`. With `-tags sharedstoreexperiment`, it also skips 95
+  tests in `internal/store`.
+- Tests that use Unix sockets (wipd IPC) or in-memory transports open no TCP
+  port, so they always run.
+- CI does not set the variable, so CI still runs every test.
+
+When a new test needs a TCP listener, call `testenv.SkipIfNoTCP(t)`
+(`internal/testenv`) before it listens or dials. When a shared fixture opens
+the listener, call it once in the fixture.
+
 ### Amp orbs
 
 Project orbs install the locked Nix development shell and Docker Engine from
