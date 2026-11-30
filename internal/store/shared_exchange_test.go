@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
 
@@ -44,6 +45,7 @@ type laravelFixture struct {
 
 func startLaravelFixture(t *testing.T) *laravelFixture {
 	t.Helper()
+	testenv.SkipIfNoTCP(t)
 	path := os.Getenv("WIP_CLOUD_PATH")
 	if path == "" {
 		if os.Getenv("WIP_EXCHANGE_REQUIRED") == "1" {
@@ -261,6 +263,7 @@ type labExchangeFeed struct {
 
 func newLabExchangeFeed(t *testing.T) (*labExchangeFeed, string) {
 	t.Helper()
+	testenv.SkipIfNoTCP(t)
 	feed := &labExchangeFeed{blobs: map[string][]byte{}, changePosts: map[string]int{}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		feed.mu.Lock()
@@ -1775,6 +1778,7 @@ func TestLaravelExchangeConcurrentPasses(t *testing.T) {
 // Both ignored upload responses and decoded feed pages must reach EOF so
 // repeated public passes can reuse a connection, including over HTTP/1.1.
 func TestExchangePassReusesConnections(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, http2 := range []bool{false, true} {
 		t.Run(fmt.Sprintf("http2=%v", http2), func(t *testing.T) {
 			var mu sync.Mutex
@@ -1829,6 +1833,7 @@ func TestExchangePassReusesConnections(t *testing.T) {
 // A successful status followed by a truncated response is uncertain, not an
 // acknowledgement. Keep the committed group's immutable retry identity.
 func TestRunExchangeTruncatedSuccessResponse(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	p, s := exchangeHost(t)
 	if _, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, "Uncertain upload", ""); err != nil {
 		t.Fatal(err)

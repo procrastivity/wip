@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 	"github.com/procrastivity/wip/internal/transfer"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -420,6 +421,7 @@ type syncCLI struct {
 }
 
 func TestLaravelAmpConnections(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	f := startLaravelFixture(t)
 	f.stop()
 	f.env = append(f.env, "CACHE_STORE=database", "AMP_OIDC_AUDIENCE=urn:wip:test:amp")
@@ -897,6 +899,7 @@ func TestRunExchangeBatchBlobs(t *testing.T) {
 }
 
 func TestLaravelInitOnboardingCLI(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	f := startLaravelFixture(t)
 	fixtureHTTP(t, "PATCH", f.endpoint(), f.Owner, map[string]string{"remote_url": "https://GitHub.com/Team/Project.git"}, 200)
 	upstream, err := url.Parse(f.base)
@@ -2000,6 +2003,7 @@ func syncRowCounts(t *testing.T, path string) map[string]int {
 }
 
 func TestLaravelExplicitSyncCLILostResponsesAndRevocation(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	f := startLaravelFixture(t)
 	p, s := exchangeHost(t)
 	c := syncCLI{p, t.TempDir()}
@@ -2282,6 +2286,7 @@ func TestLaravelExplicitSyncCLIScopedRecheck(t *testing.T) {
 // unsupported families stay local, integration effects never re-export, and
 // native-origin bookkeeping survives a retired association's fresh host.
 func TestSharedStoreExchangeProjectScope(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	p, s := exchangeHost(t)
 	n, err := writesurface.CreateMatter(labCtx, s, store.ActorHuman, p.repo, "Pre-pair matter", "pre-pair")
 	if err != nil {
