@@ -45,6 +45,9 @@ func loadRegistry() (connectionRegistry, error) {
 		if !connectionName.MatchString(name) || err != nil || origin != c.Server {
 			return r, fmt.Errorf("sync: invalid saved connection")
 		}
+		if c.Provider != "" && c.Provider != "amp" || c.Provider == "amp" && (c.Audience == "" || c.Token != "") {
+			return r, fmt.Errorf("sync: invalid saved authentication provider")
+		}
 	}
 	return r, nil
 }
@@ -158,7 +161,7 @@ func loadConnection(name, server string) (credentials, error) {
 		return credentials{}, err
 	}
 	c, ok := r.Connections[name]
-	if !ok || c.Token == "" {
+	if !ok || !c.available() {
 		return c, fmt.Errorf("sync: login required for connection %q", name)
 	}
 	if server != "" {

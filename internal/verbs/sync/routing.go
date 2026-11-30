@@ -156,7 +156,7 @@ func selectInitial(name, server, key string) (selection, error) {
 		return out, fmt.Errorf("sync: invalid connection name")
 	}
 	saved := registry.Connections[out.Connection]
-	out.Server, out.Account, out.CredentialPresent = saved.Server, saved.Account, saved.Token != ""
+	out.Server, out.Account, out.CredentialPresent = saved.Server, saved.Account, saved.available()
 	if definition, ok := config.Connections[out.Connection]; ok {
 		origin, err := serverURL(definition.Server)
 		if err != nil {
@@ -209,7 +209,7 @@ func selectBound(name, server string, status store.ExchangeStatus) (selection, e
 	if c.Server == "" || !strings.HasPrefix(b.Endpoint, c.Server+"/api/") || (b.Account != "" && b.Account != c.Account) {
 		return selection{}, fmt.Errorf("sync: bound connection origin/account is unavailable or mismatched")
 	}
-	return selection{Connection: b.Connection, Server: c.Server, Account: c.Account, CredentialPresent: c.Token != ""}, nil
+	return selection{Connection: b.Connection, Server: c.Server, Account: c.Account, CredentialPresent: c.available()}, nil
 }
 
 func connectionList() ([]map[string]any, error) {
@@ -225,7 +225,11 @@ func connectionList() ([]map[string]any, error) {
 	out := make([]map[string]any, 0, len(names))
 	for _, name := range names {
 		c := r.Connections[name]
-		out = append(out, map[string]any{"name": name, "server": c.Server, "account": c.Account, "credential_present": c.Token != "", "validity": "not checked offline"})
+		provider := c.Provider
+		if provider == "" {
+			provider = "token"
+		}
+		out = append(out, map[string]any{"name": name, "server": c.Server, "account": c.Account, "credential_present": c.available(), "auth": provider, "logged_out": !c.available(), "validity": "not checked offline"})
 	}
 	return out, nil
 }
@@ -255,27 +259,44 @@ func bindingSelection(name, server string, status store.ExchangeStatus) (selecti
 	return selection{Connection: connection, Server: origin, Account: b.Account}, nil
 }
 
-func onlineConnection(ctx context.Context, selected selection) (credentials, error) {
+func onlineConnection(ctx context.Context, selected selection) (apiClient, error) {
 	if err := checkResetPending(selected.Connection); err != nil {
-		return credentials{}, err
+		return apiClient{}, err
 	}
 	c, err := loadConnection(selected.Connection, selected.Server)
 	if err != nil {
-		return c, err
+		return apiClient{}, err
+	}
+	if c.Provider == "amp" {
+		if err := ampOrigin(c.Server); err != nil {
+			return apiClient{}, err
+		}
+		if c.Account == "" || selected.Account != "" && selected.Account != c.Account {
+			return apiClient{}, fmt.Errorf("sync: Amp connection account is unavailable or differs from binding")
+		}
+		api := newAPI(c.Server, "")
+		api.account = c.Account
+		api.http.Transport = &ampTransport{name: selected.Connection, saved: c}
+		if err := api.request(ctx, "GET", "/api/me", nil, nil); err != nil {
+			return apiClient{}, err
+		}
+		return api, nil
 	}
 	before := c
 	if err := c.identify(ctx); err != nil {
-		return c, err
+		return apiClient{}, err
 	}
 	if selected.Account != "" && selected.Account != c.Account {
-		return c, fmt.Errorf("sync: bound account differs from authenticated account")
+		return apiClient{}, fmt.Errorf("sync: bound account differs from authenticated account")
 	}
 	if before != c {
 		if err := replaceConnection(selected.Connection, before, c); err != nil {
-			return c, err
+			return apiClient{}, err
 		}
 	}
-	return c, nil
+	api := newAPI(c.Server, c.Token)
+	api.account = c.Account
+	return api, nil
 }
 
 func selectDiscovery(cmd *cobra.Command, name, server, repo string) (selection, error) {

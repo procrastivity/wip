@@ -53,8 +53,34 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 		surface.Annotate(cmd, surface.Plumbing)
 		root.AddCommand(cmd)
 	}
-	var email, passwordFile string
-	loginCmd := &cobra.Command{Use: "login", Short: "log in through Laravel and save an owner-private token outside the checkout", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	var bootstrapAudience string
+	bootstrapCmd := &cobra.Command{Use: "bootstrap [directory...]", Short: "best-effort Orb init, unique account-wide remote match and one sync pass per checkout", Long: "Explicitly opt into unattended pairing through an Amp connection. With no directories, process the current directory and Git checkouts immediately under ../repos. Existing bindings, pauses, forget holds and local logout are retained. Never requests browser consent or creates server Repos. Per-checkout failures warn and continue; ordinary init and its routing policy are unchanged.", RunE: func(cmd *cobra.Command, args []string) error {
+		if repo != "" {
+			return fmt.Errorf("bootstrap initializes directories; --repo does not apply")
+		}
+		name := connection
+		if name == "" {
+			name = "orb"
+		}
+		origin := server
+		if origin == "" {
+			origin = os.Getenv("WIP_SERVER")
+		}
+		audience := bootstrapAudience
+		if audience == "" {
+			audience = os.Getenv("WIP_AMP_AUDIENCE")
+		}
+		results, err := bootstrap(cmd.Context(), store.ActorFor(cliflags.FromContext(cmd.Context()).AsRole), args, name, origin, audience, streams.Err)
+		if err != nil {
+			return err
+		}
+		return write(cmd, results)
+	}}
+	bootstrapCmd.Flags().StringVar(&bootstrapAudience, "audience", "", "exact AMP_OIDC_AUDIENCE; defaults to WIP_AMP_AUDIENCE")
+	add(bootstrapCmd)
+	var email, passwordFile, auth, audience string
+	var link bool
+	loginCmd := &cobra.Command{Use: "login", Short: "authenticate a named connection through Laravel or Amp workload identity", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		name := connection
 		if name == "" {
 			name = "default"
@@ -62,6 +88,18 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 		selected, err := selectInitial(name, server, "")
 		if err != nil {
 			return err
+		}
+		if auth == "amp" {
+			if email != "" || passwordFile != "" {
+				return wiperr.New("refusal.credentials", "Amp authentication does not accept --email or --password-file")
+			}
+			if err := loginAmp(cmd.Context(), name, selected.Server, audience, link, streams.Err); err != nil {
+				return err
+			}
+			return write(cmd, map[string]any{"authenticated": true, "server": selected.Server, "connection": name, "auth": "amp", "tokens": "memory only"})
+		}
+		if auth != "password" || audience != "" || link {
+			return wiperr.New("refusal.credentials", "choose --auth password or --auth amp; --audience and --link require Amp")
 		}
 		if email == "" {
 			return wiperr.New("refusal.credentials", "--email is required; passwords are never command arguments")
@@ -73,6 +111,9 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 	}}
 	loginCmd.Flags().StringVar(&email, "email", "", "verified account email")
 	loginCmd.Flags().StringVar(&passwordFile, "password-file", "", "protected regular file containing password; otherwise hidden terminal prompt")
+	loginCmd.Flags().StringVar(&auth, "auth", "password", "authentication provider: password or amp")
+	loginCmd.Flags().StringVar(&audience, "audience", "", "exact Wip Cloud AMP_OIDC_AUDIENCE (non-secret)")
+	loginCmd.Flags().BoolVar(&link, "link", false, "explicitly request account-wide browser consent and wait for its decision")
 	add(loginCmd)
 	add(&cobra.Command{Use: "connections", Short: "offline saved connection identities, never tokens or a validity claim", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		list, err := connectionList()
@@ -100,7 +141,7 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 			Bindings []store.ExchangeBindingInfo `json:"bindings"`
 		}{Bindings: bindings})
 	}})
-	add(&cobra.Command{Use: "logout", Short: "revoke the saved token; preserve local work and bindings", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	add(&cobra.Command{Use: "logout", Short: "revoke a saved token or disable local Amp renewal; preserve work and bindings", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		name := connection
 		if name == "" {
 			name = "default"
@@ -110,6 +151,13 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 			return err
 		}
 		before := c
+		if c.Provider == "amp" {
+			c.LoggedOut = true
+			if err := replaceConnection(name, before, c); err != nil {
+				return err
+			}
+			return write(cmd, map[string]any{"logged_out": true, "connection": name, "scope": "local renewal disabled; no token stored; admitted requests may finish", "account_revocation": c.Server + "/account/connections/amp"})
+		}
 		if c.Account == "" {
 			// An old revoked token can still be forgotten; a live legacy token
 			// establishes the account pin before removing it.

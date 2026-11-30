@@ -5,8 +5,11 @@ package writesurface
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/wiperr"
 )
 
 // Bind adds one reference to a Matter's active set.
@@ -18,6 +21,9 @@ func Bind(ctx context.Context, s *store.Store, actor store.Actor, repo, locator,
 
 	req := store.Request{Actor: actor, Env: store.Env{Repo: repo}}
 	if _, err := s.Commit(ctx, req, func(ctx context.Context, tx *store.Tx) ([]store.Draft, error) {
+		if err := requireReference(ctx, tx.View, n.ID, locator, ref, false); err != nil {
+			return nil, err
+		}
 		level, err := tx.EffectiveTrackerPushLevel(ctx, repo)
 		if err != nil {
 			return nil, err
@@ -41,6 +47,9 @@ func Unbind(ctx context.Context, s *store.Store, actor store.Actor, repo, locato
 	}
 	req := store.Request{Actor: actor, Env: store.Env{Repo: repo}}
 	if _, err := s.Commit(ctx, req, func(ctx context.Context, tx *store.Tx) ([]store.Draft, error) {
+		if err := requireReference(ctx, tx.View, n.ID, locator, ref, true); err != nil {
+			return nil, err
+		}
 		level, err := tx.EffectiveTrackerPushLevel(ctx, repo)
 		if err != nil {
 			return nil, err
@@ -60,6 +69,16 @@ func Rebind(ctx context.Context, s *store.Store, actor store.Actor, repo, locato
 	}
 	req := store.Request{Actor: actor, Env: store.Env{Repo: repo}}
 	if _, err := s.Commit(ctx, req, func(ctx context.Context, tx *store.Tx) ([]store.Draft, error) {
+		if from == to {
+			return nil, wiperr.New("validation.rebind-same-reference",
+				fmt.Sprintf("cannot rebind tracker reference %s to itself", from))
+		}
+		if err := requireReference(ctx, tx.View, n.ID, locator, from, true); err != nil {
+			return nil, err
+		}
+		if err := requireReference(ctx, tx.View, n.ID, locator, to, false); err != nil {
+			return nil, err
+		}
 		level, err := tx.EffectiveTrackerPushLevel(ctx, repo)
 		if err != nil {
 			return nil, err
@@ -69,4 +88,30 @@ func Rebind(ctx context.Context, s *store.Store, actor store.Actor, repo, locato
 		return store.Node{}, err
 	}
 	return s.Node(ctx, n.ID)
+}
+
+// requireReference is the shared precondition of bind, unbind and rebind. It
+// runs inside the commit's transaction, so the active set it reads is the set
+// the projection will check; it turns "touched 0 projection rows" into a
+// validation error that names the Matter and the reference. active says
+// whether ref must already be in the Matter's active set (unbind, rebind's
+// source) or must not be (bind, rebind's destination).
+func requireReference(ctx context.Context, v store.View, matterID, locator, ref string, active bool) error {
+	if ref == "" {
+		return wiperr.New("validation.missing-reference", "a tracker reference must be non-empty")
+	}
+	refs, err := v.TrackerReferences(ctx, matterID)
+	if err != nil {
+		return err
+	}
+	bound := slices.Contains(refs, ref)
+	switch {
+	case active && !bound:
+		return wiperr.New("validation.reference-not-bound",
+			fmt.Sprintf("tracker reference %s is not bound to Matter %s", ref, locator))
+	case !active && bound:
+		return wiperr.New("validation.reference-already-bound",
+			fmt.Sprintf("tracker reference %s is already bound to Matter %s", ref, locator))
+	}
+	return nil
 }

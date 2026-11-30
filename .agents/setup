@@ -148,6 +148,7 @@ if [[ -z "\${IN_NIX_SHELL:-}" && "\${PWD}" == "$repo_root" ]]; then
   eval "\$("$nix_bin" print-dev-env "$repo_root")"
   export PATH="$nix_bin_dir:\${PATH}"
 fi
+export PATH="\$HOME/.local/bin:\${PATH}"
 EOF
 
   # Amp applies the thread environment after setup and sources it from the
@@ -179,6 +180,14 @@ verify_dev_shell() {
   '
 }
 
+install_wip() {
+  # Wip's own project uses its checked-out source; consumer projects pin the
+  # published installer/binary instead. No runtime identity or store in setup.
+  nix develop "$repo_root" --command make -C "$repo_root" build
+  install -D -m 0755 "$repo_root/bin/wip" "$HOME/.local/bin/wip"
+  "$HOME/.local/bin/wip" version
+}
+
 step 'installing direnv' install_system_packages
 step 'installing Docker Engine' install_docker
 step 'installing Nix' install_nix
@@ -187,5 +196,6 @@ step 'installing nix-direnv' install_nix_direnv
 step 'allowing the repository direnv configuration' allow_direnv
 step 'persisting the Nix dev shell for login shells' persist_nix_environment
 step 'warming and verifying the locked dev shell' verify_dev_shell
+step 'installing the checked-out Wip binary' install_wip
 
 printf 'orb setup: ready (%s)\n' "$repo_root" >&2

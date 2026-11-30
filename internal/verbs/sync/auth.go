@@ -20,7 +20,16 @@ import (
 	"golang.org/x/term"
 )
 
-type credentials struct{ Server, Account, Token string }
+type credentials struct {
+	Server, Account, Token string
+	Provider, Audience     string
+	Session                string
+	LoggedOut              bool
+}
+
+func (c credentials) available() bool {
+	return c.Token != "" || (c.Provider == "amp" && !c.LoggedOut)
+}
 
 func credentialPath() (string, error) {
 	dir, err := os.UserConfigDir()
@@ -126,6 +135,7 @@ func serverURL(raw string) (string, error) {
 
 type apiClient struct {
 	server, token string
+	account       string
 	http          *http.Client
 }
 
@@ -201,7 +211,7 @@ func login(ctx context.Context, name, server, email, passwordFile string, prompt
 	if before.Server != "" && before.Server != server {
 		return fmt.Errorf("sync: connection origin is immutable")
 	}
-	if before.Token != "" {
+	if before.available() {
 		return fmt.Errorf("sync: log out before replacing existing credentials")
 	}
 	var password []byte

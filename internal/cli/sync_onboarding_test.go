@@ -13,12 +13,191 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
 	syncverb "github.com/procrastivity/wip/internal/verbs/sync"
 )
+
+func TestSyncOrbBootstrap(t *testing.T) {
+	for _, mode := range []string{"unique", "duplicate", "no-match", "partial", "unlinked", "first-sync-fails", "invalid-primary"} {
+		t.Run(mode, func(t *testing.T) {
+			workspace, home := t.TempDir(), t.TempDir()
+			primary := filepath.Join(workspace, "repo")
+			additional := filepath.Join(workspace, "repos", "last repo")
+			if err := os.MkdirAll(filepath.Dir(additional), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for dir, remote := range map[string]string{primary: "git@GitHub.COM:Team/First.git", additional: "https://github.com/Team/Last.git"} {
+				if err := os.Rename(newGitRepo(t, "checkout"), dir); err != nil {
+					t.Fatal(err)
+				}
+				gitIn(t, dir, "remote", "add", "origin", remote)
+			}
+			if mode == "invalid-primary" {
+				if err := os.RemoveAll(filepath.Join(primary, ".git")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var firstPasses, lastPasses, lookups, requests atomic.Int32
+			var duplicate, failFirst atomic.Bool
+			duplicate.Store(mode == "duplicate")
+			failFirst.Store(mode == "first-sync-fails")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				switch r.URL.Path {
+				case "/api/amp/token":
+					if mode == "unlinked" {
+						w.WriteHeader(403)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"token": "synthetic-bootstrap-token", "token_type": "Bearer", "expires_at": time.Now().Add(5 * time.Minute)})
+				case "/api/me":
+					_, _ = fmt.Fprint(w, `{"id":11}`)
+				case "/api/token":
+					w.WriteHeader(204)
+				case "/api/organizations":
+					lookups.Add(1)
+					_, _ = fmt.Fprint(w, `{"data":[{"id":"Org"},{"id":"Other"}]}`)
+				case "/api/organizations/Org/repos":
+					remote := "github.com/Team/First"
+					if mode == "no-match" {
+						remote = "github.com/Team/First-other"
+					}
+					_, _ = fmt.Fprintf(w, `{"data":[{"id":"First","remote_url":%q}]}`, remote)
+				case "/api/organizations/Other/repos":
+					if mode == "partial" {
+						w.WriteHeader(503)
+						return
+					}
+					extra := ""
+					if duplicate.Load() {
+						extra = `,{"id":"Duplicate","remote_url":"https://github.com/Team/First.git"}`
+					}
+					_, _ = fmt.Fprintf(w, `{"data":[{"id":"Last","remote_url":"github.com/Team/Last"}%s]}`, extra)
+				case "/api/organizations/Org/repos/First", "/api/organizations/Other/repos/Last":
+					_, _ = fmt.Fprint(w, `{"id":"destination"}`)
+				case "/api/organizations/Org/repos/First/origins", "/api/organizations/Other/repos/Last/origins":
+					w.WriteHeader(204)
+				case "/api/organizations/Org/repos/First/changes":
+					firstPasses.Add(1)
+					if failFirst.CompareAndSwap(true, false) {
+						w.WriteHeader(503)
+						return
+					}
+					_, _ = fmt.Fprint(w, `{"changes":[],"cursor":0}`)
+				case "/api/organizations/Other/repos/Last/changes":
+					lastPasses.Add(1)
+					_, _ = fmt.Fprint(w, `{"changes":[],"cursor":0}`)
+				default:
+					t.Errorf("unexpected request (no linking or remote creation allowed): %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer server.Close()
+			path, calls := fakeAmp(t)
+			env := append(syncConfigEnv(home), path, calls, "AMP_TEST_FAIL=0", "WIP_DB_PATH="+filepath.Join(home, "native.db"), "WIP_SERVER="+server.URL, "WIP_AMP_AUDIENCE=urn:wip:test")
+			command := func(dir string, args ...string) result {
+				return runInDir(t, dir, env, append([]string{"--json", "plumbing", "sync"}, args...)...)
+			}
+			out := command(primary, "bootstrap")
+			var results []struct{ Directory, Repo, State, Message string }
+			if out.exitCode != 0 || json.Unmarshal([]byte(out.stdout), &results) != nil || len(results) != 2 || results[0].Directory != primary || results[1].Directory != additional {
+				t.Fatal("bootstrap did not continue across checkouts", out)
+			}
+			wantFirst, wantLast := "warning", "synced"
+			if mode == "unique" {
+				wantFirst = "synced"
+			}
+			if mode == "partial" || mode == "unlinked" {
+				wantLast = "warning"
+			}
+			if results[0].State != wantFirst || results[1].State != wantLast || strings.Contains(out.stdout+out.stderr, "synthetic-bootstrap-token") || strings.Contains(out.stdout+out.stderr, "synthetic-proof") {
+				t.Fatal("incorrect states or credential leak", out)
+			}
+			for i, dir := range []string{primary, additional} {
+				if i == 0 && mode == "invalid-primary" {
+					continue
+				}
+				status := command(dir, "status")
+				var retained store.ExchangeStatus
+				paired := i == 0 && (mode == "unique" || mode == "first-sync-fails") || i == 1 && wantLast == "synced"
+				if status.exitCode != 0 || json.Unmarshal([]byte(status.stdout), &retained) != nil || retained.Paired != paired || results[i].Repo == "" {
+					t.Fatal("local init or pairing lost", status, out)
+				}
+				if paired {
+					ending := "/api/organizations/Org/repos/First"
+					if i == 1 {
+						ending = "/api/organizations/Other/repos/Last"
+					}
+					if retained.Binding.Endpoint != server.URL+ending {
+						t.Fatal("crossed destination boundary", status)
+					}
+				}
+			}
+			if mode != "unique" && mode != "first-sync-fails" {
+				return
+			}
+			if firstPasses.Load() != 1 || lastPasses.Load() != 1 {
+				t.Fatal("first activation ran duplicate passes", firstPasses.Load(), lastPasses.Load())
+			}
+			before := lookups.Load()
+			// A second activation must sync retained destinations, not re-run
+			// discovery or retarget because its default server changed.
+			if out := command(primary, "bootstrap", "--server", "https://elsewhere.invalid"); out.exitCode != 0 || strings.Contains(out.stdout, `"warning"`) || firstPasses.Load() != 2 || lastPasses.Load() != 2 || lookups.Load() != before {
+				t.Fatal("wake did not retain/sync existing pairings", out)
+			}
+			if mode == "first-sync-fails" {
+				return
+			}
+			if out := command(primary, "unpair"); out.exitCode != 0 {
+				t.Fatal(out)
+			}
+			if out := command(primary, "bootstrap"); out.exitCode != 0 || firstPasses.Load() != 2 || lastPasses.Load() != 3 {
+				t.Fatal("bootstrap resumed a paused binding or skipped later checkout", out)
+			}
+			if out := command(primary, "logout", "--connection", "orb"); out.exitCode != 0 {
+				t.Fatal(out)
+			}
+			before = requests.Load()
+			if out := command(primary, "bootstrap"); out.exitCode != 0 || requests.Load() != before {
+				t.Fatal("bootstrap undid explicit logout", out)
+			}
+			fresh := newGitRepo(t, "unpaired-after-logout")
+			gitIn(t, fresh, "remote", "add", "origin", "https://github.com/Team/Fresh.git")
+			if out := command(primary, "bootstrap", fresh); out.exitCode != 0 || !strings.Contains(out.stdout, `"state":"warning"`) || requests.Load() != before {
+				t.Fatal("bootstrap logged in a saved logged-out connection for an unpaired Repo", out)
+			}
+			if out := command(primary, "connection", "forget", "orb", "--yes"); out.exitCode != 0 {
+				t.Fatal(out)
+			}
+			if out := command(primary, "bootstrap"); out.exitCode != 0 || requests.Load() != before {
+				t.Fatal("bootstrap bypassed connection-forget hold", out)
+			}
+			// The public command skips overlapping activation without doing
+			// work; releasing the OS lock permits the next invocation.
+			lock, err := os.OpenFile(syncCredentialFile(home)+".bootstrap.lock", os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = lock.Close() }()
+			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+				t.Fatal(err)
+			}
+			if out := command(primary, "bootstrap"); out.exitCode != 0 || !strings.Contains(out.stdout, "Another bootstrap") || requests.Load() != before {
+				t.Fatal("overlapping bootstrap was not skipped", out)
+			}
+			if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+				t.Fatal(err)
+			}
+			if out := command(primary, "bootstrap"); out.exitCode != 0 || strings.Contains(out.stdout, "Another bootstrap") {
+				t.Fatal("bootstrap lock stuck after completion", out)
+			}
+		})
+	}
+}
 
 func TestSyncInitSyncTimeout(t *testing.T) {
 	for _, tc := range []struct {

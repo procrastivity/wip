@@ -29,3 +29,14 @@ fi
 
 docker --version >/dev/null
 docker compose version >/dev/null
+
+# Personal variables and runtime identity exist now, never in shared setup.
+# Keep this foreground: Amp continues after ten seconds while the bounded
+# passes finish. Bootstrap itself prevents overlapping invocations.
+if [[ -n "${WIP_SERVER:-}" && -n "${WIP_AMP_AUDIENCE:-}" ]]; then
+  log_dir="$HOME/.cache/wip"
+  printf 'orb resume: best-effort Wip bootstrap (log: %s/orb-bootstrap.log)\n' "$log_dir" >&2
+  if ! { mkdir -p "$log_dir" && "$HOME/.local/bin/wip" plumbing sync bootstrap >>"$log_dir/orb-bootstrap.log" 2>&1; }; then
+    printf 'orb resume: warning: Wip bootstrap unavailable; continuing startup (see %s/orb-bootstrap.log)\n' "$log_dir" >&2
+  fi
+fi
