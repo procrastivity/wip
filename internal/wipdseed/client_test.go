@@ -31,6 +31,7 @@ import (
 	"github.com/procrastivity/wip/internal/authoritystore"
 	"github.com/procrastivity/wip/internal/operation"
 	"github.com/procrastivity/wip/internal/schedulerhook"
+	"github.com/procrastivity/wip/internal/testenv"
 	"github.com/procrastivity/wip/internal/wipdauthority"
 	"github.com/procrastivity/wip/internal/wipdjournal"
 	"github.com/procrastivity/wip/internal/wipdwire"
@@ -1777,6 +1778,7 @@ func TestEnrollAndSeedWrongDomainOrGrantLeavesNoClientState(t *testing.T) {
 }
 
 func TestExpiredEnrollmentGrantRefusesBeforeExternalCASigning(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	fixture := newClientFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	expiredGrant := fixture.enrollmentGrantAt(fixture.identity.CSRDER, now.Add(-20*time.Minute))
@@ -1952,6 +1954,7 @@ type clientFixture struct {
 
 func newClientFixture(t *testing.T) *clientFixture {
 	t.Helper()
+	testenv.SkipIfNoTCP(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	ownerPublic, owner, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
