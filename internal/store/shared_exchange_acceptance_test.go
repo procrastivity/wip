@@ -1651,7 +1651,9 @@ func TestLaravelExchangeServerBlobMissingOrCorrupt(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	exchangePass(t, sb, cb, statusB.Binding)
+	if err := sb.ExchangePass(labCtx, cb, statusB.Binding, nil); err == nil {
+		t.Fatal("corrupt server storage did not fail the pass")
+	}
 	for _, group := range []string{missingContent, corruptContent} {
 		d := sourceDecision(t, sb, group, "pending")
 		if d.Reason != "content bytes unavailable" {
@@ -1663,9 +1665,8 @@ func TestLaravelExchangeServerBlobMissingOrCorrupt(t *testing.T) {
 		t.Fatalf("corrupted status = %+v %v", st, err)
 	}
 
-	// Verified re-upload heals the absent file through the committed-row
-	// repair path — but the contract never clobbers an existing file, so
-	// the corrupt bytes survive the same retry untouched.
+	// Verified re-upload repairs absent and corrupt bytes behind committed
+	// metadata without resetting acknowledgements or replaying source groups.
 	if err := cb.UploadBlob(labCtx, f.endpoint(), missingDigest, int64(len(missingBrief)), bytes.NewReader(missingBrief)); err != nil {
 		t.Fatal("blob repair PUT:", err)
 	}
@@ -1674,24 +1675,10 @@ func TestLaravelExchangeServerBlobMissingOrCorrupt(t *testing.T) {
 	}
 	exchangePass(t, sb, cb, statusB.Binding)
 	sourceDecision(t, sb, missingContent, "integrated")
-	d := sourceDecision(t, sb, corruptContent, "pending")
-	if d.Reason != "content bytes unavailable" {
-		t.Fatalf("corrupt-after-retry reason = %q", d.Reason)
-	}
-	if got, err := os.ReadFile(corruptPath); err != nil || string(got) != "server-side corruption" {
-		t.Fatal("verified re-PUT did not leave the corrupt bytes untouched")
-	}
-
-	// Removing the bad file lets the same verified retry restore it; the
-	// next pass installs byte-exact content for both groups.
-	if err := os.Remove(corruptPath); err != nil {
-		t.Fatal(err)
-	}
-	if err := cb.UploadBlob(labCtx, f.endpoint(), corruptDigest, int64(len(corruptBrief)), bytes.NewReader(corruptBrief)); err != nil {
-		t.Fatal("blob restore PUT:", err)
-	}
-	exchangePass(t, sb, cb, statusB.Binding)
 	sourceDecision(t, sb, corruptContent, "integrated")
+	if got, err := os.ReadFile(corruptPath); err != nil || !bytes.Equal(got, corruptBrief) {
+		t.Fatal("verified re-PUT did not repair the corrupt bytes")
+	}
 	for _, check := range []struct {
 		n    store.Node
 		data []byte
@@ -1709,7 +1696,7 @@ func TestLaravelExchangeServerBlobMissingOrCorrupt(t *testing.T) {
 	if len(labEvents(t, sb)) != before {
 		t.Fatal("post-restore pass appended effects")
 	}
-	t.Log("missing and corrupt Laravel blobs stayed pending with honest reasons; verified re-PUT repaired the absent file, removal+retry restored the corrupt one, both integrated byte-exact")
+	t.Log("missing and corrupt Laravel blobs stayed pending with honest reasons; verified re-PUT repaired both, both integrated byte-exact without replay")
 }
 
 // The exchange client never follows redirects: ExchangeClient.request and
