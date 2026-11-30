@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/procrastivity/wip/internal/testenv"
 	"golang.org/x/net/http2"
 )
 
@@ -227,6 +228,7 @@ func TestM5LabRepoPinIsExplicitLocalProfileState(t *testing.T) {
 }
 
 func TestPinnedHTTPClientRejectsWrongPinAndAuthorityBindingBeforeHandler(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -315,6 +317,7 @@ func TestPinnedHTTPClientRejectsWrongPinAndAuthorityBindingBeforeHandler(t *test
 }
 
 func TestPinnedHTTPClientRetainsHostnameVerification(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -340,6 +343,7 @@ func TestPinnedHTTPClientRetainsHostnameVerification(t *testing.T) {
 }
 
 func TestPinnedHTTPClientRejectsAlternateOriginHeadersAndRedirects(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -401,6 +405,7 @@ func profilePin(t *testing.T, certificate tls.Certificate) string {
 }
 
 func TestServerStopsAfterContextCancellation(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

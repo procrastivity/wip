@@ -29,6 +29,7 @@ import (
 
 	"github.com/procrastivity/wip/internal/authoritystore"
 	"github.com/procrastivity/wip/internal/operation"
+	"github.com/procrastivity/wip/internal/testenv"
 	"github.com/procrastivity/wip/internal/wipdwire"
 )
 
@@ -67,6 +68,7 @@ func newM5CommandFixture(t *testing.T) *m5CommandFixture {
 
 func newM5CommandFixtureAt(t *testing.T, listenAddress, originHost, certificateHost string) *m5CommandFixture {
 	t.Helper()
+	testenv.SkipIfNoTCP(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 	root := filepath.Join(t.TempDir(), "authority")
