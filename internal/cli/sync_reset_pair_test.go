@@ -11,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 func TestSyncExplicitPairHold(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, mode := range []string{"success", "lookup-failure", "registration-failure", "reset-during-lookup"} {
 		t.Run(mode, func(t *testing.T) {
 			dir, home := newGitRepo(t, "held-pair"), t.TempDir()

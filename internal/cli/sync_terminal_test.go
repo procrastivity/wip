@@ -11,9 +11,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 func TestSyncTerminalLogin(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Fatal("terminal acceptance requires Python 3's standard-library POSIX PTY support:", err)

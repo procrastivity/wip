@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 func TestSyncRemoteRouting(t *testing.T) {
@@ -116,6 +118,7 @@ func TestSyncRemoteRouting(t *testing.T) {
 }
 
 func TestSyncNamedCredentialConcurrency(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	dir, home := newGitRepo(t, "named-auth"), t.TempDir()
 	env := append(syncConfigEnv(home), "WIP_DB_PATH="+filepath.Join(t.TempDir(), "native.db"))
 	password := filepath.Join(t.TempDir(), "password")
@@ -259,6 +262,7 @@ printf 'synthetic-proof-%s\n' "$$"
 }
 
 func TestSyncAmpNamedLifecycle(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	dir, home := newGitRepo(t, "amp-auth"), t.TempDir()
 	path, calls := fakeAmp(t)
 	env := append(syncConfigEnv(home), path, calls, "WIP_DB_PATH="+filepath.Join(t.TempDir(), "local.db"))
@@ -423,6 +427,7 @@ func TestSyncAmpNamedLifecycle(t *testing.T) {
 }
 
 func TestSyncAmpLogoutFencesActivePass(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, blockPath := range []string{"/api/amp/token", "/api/organizations"} {
 		t.Run(blockPath, func(t *testing.T) {
 			dir, home := newGitRepo(t, "amp-logout"), t.TempDir()
@@ -504,6 +509,7 @@ func TestSyncAmpLogoutFencesActivePass(t *testing.T) {
 }
 
 func TestSyncAmpRefusals(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	for _, scenario := range []string{"old-server", "redirect", "invalid-metadata", "wrong-browser-origin", "denied", "expired", "insecure-origin"} {
 		t.Run(scenario, func(t *testing.T) {
 			dir, home := newGitRepo(t, "amp-refusal"), t.TempDir()

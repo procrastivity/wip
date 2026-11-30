@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
 
@@ -32,6 +33,7 @@ func syncCredentialFile(home string) string {
 }
 
 func TestSyncCredentialSafetyAndOfflinePreview(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	dir := newGitRepo(t, "sync-safety")
 	db := filepath.Join(t.TempDir(), "ordinary.db")
 	config := t.TempDir()
@@ -122,6 +124,7 @@ func TestSyncCredentialSafetyAndOfflinePreview(t *testing.T) {
 }
 
 func TestSyncScopedOfflineRecheck(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	ctx := context.Background()
 	dir := newGitRepo(t, "source")
 	db := filepath.Join(t.TempDir(), "source.db")

@@ -14,6 +14,7 @@ import (
 
 	"github.com/procrastivity/wip/internal/localtransfer"
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/testenv"
 )
 
 type transferFixture struct {
@@ -338,6 +339,7 @@ func TestTransferCLIImportUsesInvocationRole(t *testing.T) {
 }
 
 func TestTransferCLIPairedAndPausedImportsNeverStartTransport(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
