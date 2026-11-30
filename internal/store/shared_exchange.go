@@ -88,6 +88,18 @@ func (s *Store) bindExchange(ctx context.Context, repo, endpoint string, boundar
 		if generation != identity[3] {
 			return ExchangeBinding{}, fmt.Errorf("exchange: connection forgotten during pairing; retry explicitly")
 		}
+		if boundary == nil {
+			// Preparing a run may attach legacy account pins, but must never
+			// resume a pause made while authentication was in flight. Check
+			// under the same writer transaction as the metadata attachment.
+			var active bool
+			if err := tx.QueryRowContext(ctx, `SELECT active FROM exchange_cli WHERE repo=?`, repo).Scan(&active); err != nil {
+				return ExchangeBinding{}, err
+			}
+			if !active {
+				return ExchangeBinding{}, fmt.Errorf("exchange: Repo is not actively paired")
+			}
+		}
 	}
 	_, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS exchange_installation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS exchange_bindings (repo TEXT PRIMARY KEY REFERENCES repos(id), endpoint TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0);

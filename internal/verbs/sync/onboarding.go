@@ -422,7 +422,7 @@ func onboardingRun(ctx context.Context, repo string, result *OnboardingResult) (
 	if err != nil {
 		return onboardingFailed(result, err)
 	}
-	status, err := runBound(ctx, s, repo)
+	status, err := runBound(ctx, s, repo, nil)
 	closeErr := s.Close()
 	if err == nil {
 		err = closeErr

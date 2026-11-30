@@ -393,6 +393,137 @@ before any passes; per-Repo errors remain on stderr. For failures, inspect
 `wip plumbing sync status --repo ID --json` before explicitly retrying. A successful
 pass still has the experimental work-family/history limits described here.
 
+### Opt-in scheduled one-shot sync
+
+`wip plumbing sync run --all --json` processes the retained bindings in the
+selected store in Repo ID order, without a checkout. Active bindings get one
+two-way exchange, including progress-bounded follow-up fetch/application for
+newly exposed blob prerequisites. Paused bindings are reported as skipped;
+unpaired/forgotten Repos are not selected. Each Repo retains its connection,
+account and endpoint pins. `--repo`, `--server` and `--connection` cannot override
+an all-bindings run. There is no discovery, enrollment, login prompt or browser
+consent, and ordinary local writes remain offline. Existing single-Repo runs
+remain available without the sweep's deadline.
+
+Each active Repo has a **2 minute** deadline, including authentication, upload,
+download and catch-up; change it with `--repo-timeout 5m` (positive durations,
+`--all` only). Failures/timeouts do not stop later Repos. SIGINT/SIGTERM cancels
+the current attempt and skips remaining attempts, preserving durable retry
+state. Final status inspection has a separate maximum 2 second allowance per
+attempt. A scheduler can additionally bound total runtime. There is no new
+transfer quota or blanket lock on manual sync or local edits.
+
+Size the example's total runtime cap for the number of active bindings: every
+Repo may use its whole deadline. A hard total cap can leave later Repo IDs
+unattempted; the command reports cancellation/skips rather than claiming they
+synced. Wip itself imposes no total sweep deadline or per-sweep target quota.
+
+Both human (pretty JSON) and `--json` output include `attempted`, `skipped`,
+`failed`, `canceled`, and a `repos` array (empty when there are no bindings).
+Each row includes destination metadata, `outcome`, optional `reason`, observed
+`sent`/`received`/`applied` count deltas and `remaining` lifecycle counters from
+offline status. `sent` counts newly acknowledged outgoing groups, not HTTP
+requests; concurrent manual work can contribute to observed deltas. Counters
+are not throughput measurements. `remaining: null` means current status was
+not inspected (skipped binding), could not be inspected, or could not be
+attributed to the attempted association, not that nothing remains. A binding
+explicitly replaced before its turn is refreshed and labeled with its current
+destination. Replacement during an attempt fails that attempt without reporting
+the replacement's remaining state or subtracting counters across associations.
+Authentication never resumes a concurrent pause; only explicit pairing resumes
+exchange. Inspect `sync status --repo ID` for individual retained reasons.
+Waiting (including unavailable bytes) and conflicts are visible states, not
+transport failures or forced resolutions. A zero exit
+does **not** promise convergence or capture concurrent writes after this pass.
+Attempted failures or cancellation return nonzero after writing the summary to
+stdout; diagnostics go to stderr. Empty selection succeeds explicitly.
+`--all --dry-run` inventories active Repos without credentials or HTTP and
+reports them skipped rather than claiming an exchange.
+
+The following Linux examples are **opt-in templates only**: Wip does not install
+or enable them. Replace every `/home/YOU` path with the same OS user's actual
+absolute paths, and `HOSTNAME` with the existing store's host directory (or use
+your custom store path). Review `sync bindings --json` first. Keep the store and
+its sidecar files together; use the existing credential/config directory, not a new
+empty one. Services do not inherit an interactive shell's PATH or environment.
+Use an installed binary (a Nix wrapper where needed). Password connections need
+an existing saved login; Amp connections work only where the established
+workload-identity environment is actually available. A timer cannot manufacture
+Amp identity. Never put tokens/passwords into a unit or crontab. Local logout
+and account revocation remain effective and produce a failed attempt.
+
+Example `~/.config/systemd/user/wip-sync.service`:
+
+```ini
+[Unit]
+Description=One-shot sync of retained Wip bindings
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/YOU
+Environment=HOME=/home/YOU
+Environment=XDG_CONFIG_HOME=/home/YOU/.config
+Environment=WIP_DB_PATH=/home/YOU/.local/share/wip/HOSTNAME/wip.db
+Environment=PATH=/home/YOU/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/YOU/.local/bin/wip plumbing sync run --all --repo-timeout 2m --json
+TimeoutStartSec=30min
+TimeoutStopSec=10s
+```
+
+Example `~/.config/systemd/user/wip-sync.timer`:
+
+```ini
+[Unit]
+Description=Sync Wip twelve hours after the previous pass finishes
+
+[Timer]
+OnStartupSec=5min
+OnUnitInactiveSec=12h
+Unit=wip-sync.service
+
+[Install]
+WantedBy=timers.target
+```
+
+The same systemd oneshot service cannot overlap itself; another activation while
+it is running does not enqueue another sweep. Completion-relative timing avoids
+backlogs. The user manager must be running; this does not enable lingering or
+wake a powered-off host. On startup, catch up once, not once per missed interval.
+These are not installation/activation instructions; choose that separately.
+
+The completion-relative clock pauses during suspend, so resume does not itself
+trigger an immediate pass. If catching missed wallclock ticks once on wake/start
+is more important, **replace** `OnStartupSec` and `OnUnitInactiveSec` with
+`OnCalendar=*-*-* 00,12:00:00` and `Persistent=true`. That alternative runs at
+midnight/noon in the host timezone, coalesces missed ticks rather than replaying
+them all, and keeps the same service non-overlap. Do not combine the schedules:
+that would add wakeups. Neither example wakes a sleeping machine to run work.
+
+Alternatively, a crontab example (using util-linux `flock` and GNU `timeout`):
+
+```cron
+SHELL=/bin/sh
+HOME=/home/YOU
+PATH=/home/YOU/.local/bin:/usr/local/bin:/usr/bin:/bin
+XDG_CONFIG_HOME=/home/YOU/.config
+WIP_DB_PATH=/home/YOU/.local/share/wip/HOSTNAME/wip.db
+0 */12 * * * /usr/bin/flock -n -E 75 /home/YOU/.local/state/wip-sync.lock /usr/bin/timeout --signal=TERM --kill-after=10s 30m /home/YOU/.local/bin/wip plumbing sync run --all --repo-timeout 2m --json; rc=$?; if [ "$rc" -eq 75 ]; then echo 'Wip sync skipped: previous scheduled run still active' >&2; fi; exit "$rc"
+```
+
+Create the lock's parent directory privately before choosing to use this
+example. Overlap exits 75 and explicitly reports a skip, never a successful
+sync. Use **one** scheduler, not both. These scheduler locks do not forbid
+independent manual runs. Cron times use the host's configured timezone; no
+process runs while it is off/asleep and missed ticks are not replayed.
+
+Twelve hours is a configurable cost-conscious starting schedule, **not a runtime
+restriction**. Independently scheduled source and destination hosts may need
+roughly 24 hours plus work/network time to propagate a change, even when healthy.
+Offline/failed/paused hosts can take indefinitely; use a manual run when changing
+hosts. Short scheduled processes do not prove same-process token renewal past
+real expiry. Automatic sync is not a backup or historical blob-repair tool, and
+does not establish the durability of a deployed Cloud's blob storage.
+
 Login uses Laravel's session/CSRF, verified-account login, password confirmation
 and Sanctum token issuance. A terminal prompt hides the password; automation may
 use `--password-file` pointing to an owner-private regular file (0600, no symlink).

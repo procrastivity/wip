@@ -145,6 +145,12 @@ func (s *Store) PairExchangeConnectionAt(ctx context.Context, repo, endpoint, co
 	return s.ExchangeStatus(ctx, repo)
 }
 
+// PrepareExchangeRun validates the authenticated account against the retained
+// association, attaching legacy pins without resuming or creating a pairing.
+func (s *Store) PrepareExchangeRun(ctx context.Context, b ExchangeBinding, connection, account, expectedConnectionGeneration string) (ExchangeBinding, error) {
+	return s.bindExchange(ctx, b.LocalRepo, b.Endpoint, nil, connection, account, b.AssociationID, expectedConnectionGeneration)
+}
+
 // UnpairExchange disables future passes without deleting evidence or checkpoints.
 func (s *Store) UnpairExchange(ctx context.Context, repo string) error {
 	status, err := s.ExchangeStatus(ctx, repo)
@@ -407,6 +413,15 @@ func (s *Store) ExchangeStatus(ctx context.Context, repo string) (ExchangeStatus
 			}
 		}
 	}
+	// The inventory uses multiple reads. A reset during them must not label
+	// replacement counters with the association read at the start.
+	generation, err := exchangeGeneration(ctx, s.db, repo)
+	if err != nil {
+		return out, err
+	}
+	if generation != out.Generation {
+		return out, fmt.Errorf("exchange: association changed during status inspection")
+	}
 	return out, nil
 }
 
@@ -425,9 +440,14 @@ func (s *Store) RunExchange(ctx context.Context, c ExchangeClient, repo string) 
 	if err != nil {
 		return status, err
 	}
+	return s.runExchange(ctx, c, status)
+}
+
+func (s *Store) runExchange(ctx context.Context, c ExchangeClient, status ExchangeStatus) (ExchangeStatus, error) {
 	if !status.Paired || !status.Active {
 		return status, fmt.Errorf("exchange: Repo is not actively paired")
 	}
+	repo := status.Binding.LocalRepo
 	for _, id := range status.PendingUpload {
 		if _, err := s.exchangeExport(ctx, status.Binding, id); err != nil {
 			return status, err
@@ -513,4 +533,46 @@ func (s *Store) RunExchange(ctx context.Context, c ExchangeClient, repo string) 
 		return status, err
 	}
 	return s.ExchangeStatus(ctx, repo)
+}
+
+// RunExchangeCatchUp adds progress-bounded prerequisite catch-up to a one-pass run.
+// Scheduled sweeps use this; existing explicit single-pass callers retain
+// RunExchange's receive/fetch/apply boundary unchanged.
+func (s *Store) RunExchangeCatchUp(ctx context.Context, c ExchangeClient, binding ExchangeBinding) (ExchangeStatus, error) {
+	status, err := s.ExchangeStatus(ctx, binding.LocalRepo)
+	if err != nil {
+		return status, err
+	}
+	if status.Binding != binding {
+		return status, fmt.Errorf("exchange: association changed before run")
+	}
+	status, err = s.runExchange(ctx, c, status)
+	if err == nil && status.Binding != binding {
+		return status, fmt.Errorf("exchange: association changed during run")
+	}
+	for err == nil && status.Waiting > 0 {
+		// Applying a newly received group can expose content prerequisites
+		// absent from the pre-apply fetch inventory. Catch those up without
+		// polling the feed again or chasing concurrent remote writes. Missing
+		// bytes/conflicts remain visible; no-progress stops instead of spinning.
+		if err := s.exchangeFetchBlobs(ctx, c, status.Binding); err != nil {
+			return status, err
+		}
+		if err := s.ApplyExchangeInbox(ctx, status.Binding); err != nil {
+			return status, err
+		}
+		next, e := s.ExchangeStatus(ctx, binding.LocalRepo)
+		if e != nil {
+			return status, e
+		}
+		if next.Binding != binding {
+			return next, fmt.Errorf("exchange: association changed during run")
+		}
+		progress := next.Integrated > status.Integrated
+		status = next
+		if !progress {
+			break
+		}
+	}
+	return status, err
 }

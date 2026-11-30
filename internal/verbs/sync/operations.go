@@ -105,10 +105,13 @@ func applyPair(ctx context.Context, s *store.Store, repo string, selected select
 	return status, destination, err
 }
 
-func runBound(ctx context.Context, s *store.Store, repo string) (store.ExchangeStatus, error) {
+func runBound(ctx context.Context, s *store.Store, repo string, expected *store.ExchangeStatus) (store.ExchangeStatus, error) {
 	status, err := s.ExchangeStatus(ctx, repo)
 	if err != nil {
 		return status, err
+	}
+	if expected != nil && status.Generation != expected.Generation {
+		return status, fmt.Errorf("sync: association changed before attempt")
 	}
 	if !status.Active {
 		return status, fmt.Errorf("sync: Repo is not actively paired")
@@ -125,8 +128,13 @@ func runBound(ctx context.Context, s *store.Store, repo string) (store.ExchangeS
 	if err != nil {
 		return status, err
 	}
-	if _, err := s.PairExchangeConnectionAt(ctx, repo, status.Binding.Endpoint, selected.Connection, api.account, status.Generation, connectionGeneration); err != nil {
+	binding, err := s.PrepareExchangeRun(ctx, status.Binding, selected.Connection, api.account, connectionGeneration)
+	if err != nil {
 		return status, err
 	}
-	return s.RunExchange(ctx, store.ExchangeClient{HTTP: api.http, Token: api.token}, repo)
+	client := store.ExchangeClient{HTTP: api.http, Token: api.token}
+	if expected != nil {
+		return s.RunExchangeCatchUp(ctx, client, binding)
+	}
+	return s.RunExchange(ctx, client, repo)
 }

@@ -294,7 +294,8 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 	add(pair)
 	for _, name := range []string{"status", "unpair", "run", "activity", "recheck", "ack"} {
 		name := name
-		var dry bool
+		var dry, all bool
+		var repoTimeout time.Duration
 		args := cobra.NoArgs
 		use := name
 		if name == "ack" {
@@ -310,6 +311,30 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 			"run":      "One explicit exchange pass: upload queued originals, receive remote work and apply retained decisions, then re-report status. Never a background loop; safe to repeat because acknowledgements and cursors make retries idempotent. There is no mandatory preview or acknowledgement before application — pairing is the only opt-in.",
 			"activity": "Offline canonical source-time observations retained from applied decisions, plus separately retained collision claims and local acknowledgements. Reported time is source observation, not remote liveness or duration. Inspection only: it never gates `sync run`, and pairing is the only opt-in.",
 		}[name], Args: args, RunE: func(cmd *cobra.Command, args []string) error {
+			if name == "run" && all {
+				for _, flag := range []string{"repo", "connection", "server"} {
+					if cmd.Flags().Changed(flag) {
+						return wiperr.New("refusal.selection", "run --all uses retained destinations; --"+flag+" does not apply")
+					}
+				}
+				if repoTimeout <= 0 {
+					return wiperr.New("refusal.selection", "--repo-timeout must be positive")
+				}
+				result, err := runAll(cmd.Context(), repoTimeout, dry)
+				if err != nil {
+					return err
+				}
+				if err := write(cmd, result); err != nil {
+					return err
+				}
+				if result.Failed != 0 || result.Canceled {
+					return wiperr.New("sync.failed", "all-bindings run incomplete; see per-Repo results")
+				}
+				return nil
+			}
+			if name == "run" && cmd.Flags().Changed("repo-timeout") {
+				return wiperr.New("refusal.selection", "--repo-timeout requires --all; single-Repo behavior is unchanged")
+			}
 			return withRepo(cmd, func(s *store.Store, r store.Repo) error {
 				status, err := s.ExchangeStatus(cmd.Context(), r.ID)
 				if err != nil {
@@ -332,7 +357,7 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 					if dry {
 						return write(cmd, map[string]any{"dry_run": true, "local": status, "download": "not fetched; remote work and decisions may change concurrently", "application": "no effects or checkpoint changes"})
 					}
-					status, err = runBound(cmd.Context(), s, r.ID)
+					status, err = runBound(cmd.Context(), s, r.ID, nil)
 				case "activity":
 					if !status.Paired {
 						return write(cmd, status)
@@ -384,6 +409,8 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 		}}
 		if name == "run" {
 			cmd.Flags().BoolVar(&dry, "dry-run", false, "offline read-only inventory; no capture, HTTP or application")
+			cmd.Flags().BoolVar(&all, "all", false, "sequentially sync active retained bindings in this store, without a checkout or enrollment")
+			cmd.Flags().DurationVar(&repoTimeout, "repo-timeout", 2*time.Minute, "per-Repo deadline for --all, including authentication and catch-up")
 		}
 		add(cmd)
 	}
