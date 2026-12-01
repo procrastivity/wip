@@ -8,7 +8,7 @@ name: CI
 
 on:
   push:
-    branches: [main, wipd, work/client-server-sync]
+    branches: [main, wipd]
   pull_request:
     branches: [main, wipd]
 

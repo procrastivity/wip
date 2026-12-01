@@ -856,13 +856,10 @@ sync, signal/EOF cancellation or production readiness.
 
 Both repositories carry `.github/workflows/sync-integration.yml`. A push or PR
 tests that repository's exact triggering revision against the other repository's
-`main` by default. The legacy `work/client-server-sync` and
-`work/portable-project-sync` branches still select their matching counterpart
-when they are the triggering branch (or PR head). The selected ref is
-always nonempty; a missing matching branch or inaccessible repository fails
-checkout, with **no fallback to main**. Both resolved commit IDs and the required
-ref are recorded in the job summary. Go runs on `main`, `wipd` and the two sync
-feature branch pushes, plus PRs to `main`/`wipd`; Laravel uses push/PR triggers.
+`main`, regardless of the triggering branch name. Matching feature branches
+are not required. A missing counterpart `main` or inaccessible repository fails
+checkout. Both resolved commit IDs and the required ref are recorded in the job
+summary. Go runs on pushes and PRs to `main`/`wipd`; Laravel uses push/PR triggers.
 Each job installs PHP 8.5 and locked Composer dependencies, checks the Laravel suite, then
 runs `make test-sync-local test-sync-integration` in the Go Nix environment.
 Missing Laravel prerequisites fail rather than skip. Existing CI and release

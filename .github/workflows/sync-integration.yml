@@ -2,7 +2,7 @@ name: Joint Go Laravel
 
 on:
   push:
-    branches: [main, wipd, work/client-server-sync, work/portable-project-sync]
+    branches: [main, wipd]
   pull_request:
     branches: [main, wipd]
 
@@ -35,9 +35,9 @@ jobs:
           --health-retries 10
     env:
       WIP_CLOUD_PATH: ${{ github.workspace }}/cloud
-      # Main is the compatibility default; retain explicit legacy paired feature refs.
-      # Missing required refs fail checkout rather than falling back.
-      COUNTERPART_REF: ${{ (github.head_ref || github.ref_name) == 'work/client-server-sync' && 'work/client-server-sync' || (github.head_ref || github.ref_name) == 'work/portable-project-sync' && 'work/portable-project-sync' || 'main' }}
+      # Test the triggering revision against counterpart main, regardless of branch name.
+      # Missing counterpart access or refs still fail checkout.
+      COUNTERPART_REF: main
       APP_ENV: testing
       APP_KEY: base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       DB_URL: ''
