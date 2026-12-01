@@ -584,6 +584,7 @@ func TestLaravelExchangeRoundTrip(t *testing.T) {
 		if d, err := sb.ExperimentImportBound(labCtx, seed, b.repo); err != nil || d.Disposition != "integrated" {
 			t.Fatalf("seed: %+v %v", d, err)
 		}
+		followTime := followTimeline(t, sa, sb)
 		at := followTime("2026-12-01T09:00:00Z")
 		bt := followTime("2026-12-01T09:04:00Z")
 		sa = followClock(parent, sa, &at)
@@ -1115,6 +1116,7 @@ func TestLaravelExchangeMixedCollisionPreservesCanonicalActivity(t *testing.T) {
 	cb := store.ExchangeClient{HTTP: &http.Client{Timeout: 5 * time.Second}, Token: f.Member}
 	// Interleave real stamped IDs: foreign root < native root < foreign child.
 	// Canonical foreign activity must sort before the separately retained claim.
+	followTime := followTimeline(t, p.hybrid, p.fluke)
 	at := followTime("2026-12-01T09:00:00Z")
 	if err := p.fluke.Close(); err != nil {
 		t.Fatal(err)

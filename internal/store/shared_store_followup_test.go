@@ -28,6 +28,26 @@ func followTime(s string) time.Time {
 	return t
 }
 
+// followTimeline treats the scenario's dates as relative labels. Start on the
+// day after setup's latest event so persisted monotonic IDs cannot clamp a
+// scenario clock to the real time used by the CLI/bootstrap fixtures.
+func followTimeline(t *testing.T, stores ...*store.Store) func(string) time.Time {
+	t.Helper()
+	var latest time.Time
+	for _, s := range stores {
+		for _, event := range labEvents(t, s) {
+			if event.OccurredAt.After(latest) {
+				latest = event.OccurredAt
+			}
+		}
+	}
+	start := latest.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	anchor := followTime("2026-12-01T00:00:00Z")
+	return func(label string) time.Time {
+		return start.Add(followTime(label).Sub(anchor))
+	}
+}
+
 func followClock(t *testing.T, s *store.Store, at *time.Time) *store.Store {
 	t.Helper()
 	path := s.Path()
@@ -105,6 +125,7 @@ func TestSharedStoreFollowupLateTimeAndSessionBridge(t *testing.T) {
 	for _, bridge := range []bool{false, true} {
 		t.Run(fmt.Sprint("bridge=", bridge), func(t *testing.T) {
 			p := newLabPair(t)
+			followTime := followTimeline(t, p.hybrid, p.fluke)
 			sourceTime := followTime("2026-12-01T09:00:00Z")
 			p.hybrid = followClock(t, p.hybrid, &sourceTime)
 			h := labStart(t, p, p.hybrid, "Hybrid", "shared")
@@ -172,6 +193,7 @@ func TestSharedStoreFollowupLateTimeAndSessionBridge(t *testing.T) {
 	for _, gap := range []time.Duration{30*time.Minute - time.Millisecond, 30 * time.Minute} {
 		t.Run(gap.String(), func(t *testing.T) {
 			p := newLabPair(t)
+			followTime := followTimeline(t, p.hybrid, p.fluke)
 			at := followTime("2026-12-02T09:00:00Z")
 			p.fluke = followClock(t, p.fluke, &at)
 			first := followCreate(t, p, p.fluke, "first-boundary")
@@ -206,6 +228,7 @@ func TestSharedStoreFollowupAdministrativeClose(t *testing.T) {
 	for _, reason := range []store.CloseReason{store.CloseSuperseded, store.CloseReaped} {
 		t.Run(string(reason), func(t *testing.T) {
 			p := newLabPair(t)
+			followTime := followTimeline(t, p.hybrid, p.fluke)
 			at := followTime("2026-12-02T08:00:00Z")
 			p.fluke = followClock(t, p.fluke, &at)
 			events := labEvents(t, p.fluke)
@@ -263,6 +286,7 @@ func TestSharedStoreFollowupOverlapAndClockDisagreement(t *testing.T) {
 	for _, equal := range []bool{false, true} {
 		t.Run(fmt.Sprint("equal=", equal), func(t *testing.T) {
 			p := newLabPair(t)
+			followTime := followTimeline(t, p.hybrid, p.fluke)
 			hTime, fTime := followTime("2026-12-01T09:00:00Z"), followTime("2026-12-03T09:00:00Z")
 			if equal {
 				fTime = hTime
@@ -341,6 +365,7 @@ func TestSharedStoreFollowupDependencyArrival(t *testing.T) {
 			if represented {
 				labStart(t, p, p.fluke, "Fluke", "shared/stage")
 			}
+			followTime := followTimeline(t, p.hybrid, p.fluke)
 			at := followTime("2026-12-02T15:00:00Z")
 			p.fluke = followClock(t, p.fluke, &at)
 			pending := labImport(t, p.fluke, child, "pending")
