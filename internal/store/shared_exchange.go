@@ -188,6 +188,16 @@ type ExchangeClient struct {
 	Token string
 }
 
+// ExchangeHTTPError preserves a non-2xx JSON endpoint status so callers can
+// distinguish authentication/access refusals from transient server failures.
+type ExchangeHTTPError struct {
+	Status int
+}
+
+func (e ExchangeHTTPError) Error() string {
+	return fmt.Sprintf("exchange: HTTP %d", e.Status)
+}
+
 func (c ExchangeClient) request(ctx context.Context, method, endpoint string, input, output any) error {
 	var body io.Reader
 	if input != nil {
@@ -213,7 +223,7 @@ func (c ExchangeClient) request(ctx context.Context, method, endpoint string, in
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("exchange: HTTP %d", resp.StatusCode)
+		return ExchangeHTTPError{Status: resp.StatusCode}
 	}
 	if output != nil {
 		if err := json.NewDecoder(resp.Body).Decode(output); err != nil {

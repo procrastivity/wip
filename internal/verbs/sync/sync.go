@@ -23,7 +23,7 @@ import (
 // the same operations; ordinary writes have no network dependency.
 func Command(streams *iostreams.Streams) *cobra.Command {
 	var server, repo, connection string
-	root := &cobra.Command{Use: "sync", Short: "experimental explicit pairing and one-pass sync (bounded work families)", Long: "Explicit pairing and one explicit pass per invocation; never a background loop. Pairing is the only sync opt-in: once paired, old, new and previously imported portable work all follow one policy — no re-pairing, per-project grant, migration acceptance, mandatory preview or acknowledgement gate."}
+	root := &cobra.Command{Use: "sync", Short: "experimental explicit pairing, one-pass sync and foreground watch (bounded work families)", Long: "Explicit pairing, one-pass run or opt-in foreground watch. Ordinary local commands never start network work. Pairing is the only sync opt-in: once paired, old, new and previously imported portable work all follow one policy — no re-pairing, per-project grant, migration acceptance, mandatory preview or acknowledgement gate."}
 	root.PersistentFlags().StringVar(&server, "server", "", "explicit Laravel origin (use HTTPS except disposable local testing)")
 	root.PersistentFlags().StringVar(&repo, "repo", "", "native Repo locator; defaults to current clone")
 	root.PersistentFlags().StringVar(&connection, "connection", "", "named server/account connection; bound Repos retain their selection")
@@ -414,6 +414,7 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 		}
 		add(cmd)
 	}
+	add(watchCommand(streams, withRepo, &server, &connection))
 	addResetCommands(root, streams, write, &connection, &server)
 	return root
 }

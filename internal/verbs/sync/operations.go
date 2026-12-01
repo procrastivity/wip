@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/wiperr"
 )
 
 type organizationRepos struct {
@@ -118,7 +119,10 @@ func runBound(ctx context.Context, s *store.Store, repo string, expected *store.
 	}
 	selected, err := selectBound("", "", status)
 	if err != nil {
-		return status, err
+		return status, wiperr.New("refusal.binding", err.Error())
+	}
+	if !selected.CredentialPresent {
+		return status, wiperr.New("refusal.credentials", "sync: login required for bound connection")
 	}
 	connectionGeneration, err := s.ExchangeConnectionGeneration(ctx, selected.Connection)
 	if err != nil {

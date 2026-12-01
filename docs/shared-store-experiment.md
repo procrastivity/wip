@@ -393,6 +393,56 @@ before any passes; per-Repo errors remain on stderr. For failures, inspect
 `wip plumbing sync status --repo ID --json` before explicitly retrying. A successful
 pass still has the experimental work-family/history limits described here.
 
+### Opt-in foreground watch
+
+Run `wip plumbing sync watch` in the current initialized clone, choose a retained
+Repo with `--repo ID`, or use `--all` to watch every active binding in the selected
+store without a checkout. The first catch-up starts immediately. The default
+`--interval 60s` waits **after the entire cycle completes**; cycles never overlap
+inside one watcher or accumulate a backlog. `--repo-timeout 2m` bounds each Repo,
+including authentication and catch-up, in both single-Repo and all-binding mode.
+Both durations must be positive. All-binding mode rejects destination overrides
+(`--repo`, `--server`, `--connection`), just like `run --all`.
+
+Each cycle rereads retained bindings and uses the existing upload/receive/apply
+path, including ownership and attention facts. New bindings join later cycles;
+paused bindings stay paused, forgotten bindings disappear, and reset generations
+prevent late results being applied or attributed to a new association. No pairing,
+login prompts, enrollment, daemon, SSE, automatic idle shutdown or timer changes
+occur. Ordinary offline commands and one-off sync remain independent.
+
+Failed Repos retry independently with exponential jittered backoff, capped at
+5 minutes (or the configured interval if longer). Eligibility is checked on cycle
+boundaries, so a retry can wait up to one additional cycle and its pass duration.
+A new association clears its old retry state. Authentication/access refusals are
+labeled **action required**; inspect login, membership and binding state rather
+than expecting a transport retry to repair them. Local credential changes are
+read on the next eligible attempt. A successful pass resets backoff and reports
+recovery; other selected Repos continue on their ordinary cadence.
+
+Human output reports each Repo's outcome, observed sent/received/applied deltas,
+queued/waiting/conflict counts and failure reason. As with `run --all`, concurrent
+processes can contribute to observed deltas; these are not throughput metrics.
+`--json` emits newline-delimited records: `type: "cycle"`, a process-local `cycle`
+number and the existing all-binding summary fields; the final `type: "stopped"`
+record gives the cancellation reason. Output is a stream, not one JSON document.
+No persistent health history or remote-presence/convergence claim is invented.
+Use offline `status` and `dispatch ownership` for coordination details.
+
+Ctrl+C or SIGTERM cancels in-flight work and exits successfully after reporting
+stoppage. Already committed progress remains retryable on restart; no final
+successful network flush is promised. Store/output errors still fail the process.
+Manual sync and other watchers may coexist under existing exchange safeguards;
+there is no process-lifetime store lock or singleton requirement.
+
+**Active polling can keep Laravel Cloud compute awake.** Incoming requests reset
+its scale-to-zero inactivity timeout, including quiet polls. Sixty seconds is
+not an inexpensive-idle promise or an end-to-end delivery SLA: source upload and
+destination receive each need their own pass, plus actual execution and retries.
+Stop the explicit watch when you do not want its traffic. The separately opt-in
+12-hour unattended timer below is independent; watch neither installs nor changes
+it. Sync remains best-effort exchange, not backup.
+
 ### Opt-in scheduled one-shot sync
 
 `wip plumbing sync run --all --json` processes the retained bindings in the

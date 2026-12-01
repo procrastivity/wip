@@ -336,6 +336,7 @@ func TestSyncHelpStatesSingleOptIn(t *testing.T) {
 			"Applied", "Conflicts", "Excluded", "only opt-in", "one policy",
 		}},
 		{[]string{"plumbing", "sync", "run", "--help"}, []string{"explicit exchange pass", "no mandatory preview", "only opt-in"}},
+		{[]string{"plumbing", "sync", "watch", "--help"}, []string{"foreground", "60 seconds", "NDJSON", "no pairing", "--interval", "--repo-timeout"}},
 		{[]string{"plumbing", "sync", "activity", "--help"}, []string{"Inspection only", "only opt-in"}},
 	} {
 		r := run(t, nil, tc.args...)

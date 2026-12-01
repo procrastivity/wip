@@ -506,6 +506,7 @@ func checkCensusCLIModes(t *testing.T, rows []map[string]string, operations map[
 		"plumbing sync login": false, "plumbing sync logout": false,
 		"plumbing sync repos": false, "plumbing sync pair": false,
 		"plumbing sync status": false, "plumbing sync run": false,
+		"plumbing sync watch":    false,
 		"plumbing sync activity": false, "plumbing sync recheck": false,
 		"plumbing sync ack": false, "plumbing sync unpair": false,
 		"plumbing sync connections": false, "plumbing sync route": false,

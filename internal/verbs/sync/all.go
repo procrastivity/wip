@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/procrastivity/wip/internal/store"
 	"github.com/procrastivity/wip/internal/tiers"
+	"github.com/procrastivity/wip/internal/wiperr"
 )
 
 type repoRunResult struct {
@@ -34,9 +36,13 @@ type allRunResult struct {
 // One store, one inventory, and sequential independent deadlines. No routing,
 // discovery or credential setup: runBound enforces the retained pins and holds.
 func runAll(ctx context.Context, timeout time.Duration, dry bool) (allRunResult, error) {
-	out := allRunResult{DryRun: dry, Repos: make([]repoRunResult, 0)}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	return runSelected(ctx, timeout, dry, "", nil)
+}
+
+func runSelected(ctx context.Context, timeout time.Duration, dry bool, repo string, ready func(string, store.ExchangeStatus) (bool, error)) (allRunResult, error) {
+	out := allRunResult{DryRun: dry, Repos: make([]repoRunResult, 0)}
 	s, err := tiers.OpenStore()
 	if err != nil {
 		return out, err
@@ -47,6 +53,9 @@ func runAll(ctx context.Context, timeout time.Duration, dry bool) (allRunResult,
 		return out, err
 	}
 	for _, binding := range bindings {
+		if repo != "" && binding.LocalRepo != repo {
+			continue
+		}
 		r := repoRunResult{ExchangeBindingInfo: binding, Outcome: "skipped"}
 		switch {
 		case !binding.Active:
@@ -66,8 +75,14 @@ func runAll(ctx context.Context, timeout time.Duration, dry bool) (allRunResult,
 					Endpoint: before.Binding.Endpoint,
 				}
 			}
+			eligible := true
+			if beforeKnown && ready != nil {
+				eligible, runErr = ready(binding.LocalRepo, before)
+			}
 			if dry {
 				r.Reason = "dry run; no authentication or exchange"
+			} else if !eligible && runErr == nil {
+				r.Reason = "retry backoff; no authentication or exchange"
 			} else {
 				out.Attempted++
 				r.Outcome = "succeeded"
@@ -98,6 +113,22 @@ func runAll(ctx context.Context, timeout time.Duration, dry bool) (allRunResult,
 			}
 			if runErr != nil {
 				r.Outcome, r.Reason = "failed", runErr.Error()
+				var status *httpStatusError
+				var exchange store.ExchangeHTTPError
+				var blob store.ExchangeBlobError
+				var refusal *wiperr.Error
+				var code int
+				switch {
+				case errors.As(runErr, &status):
+					code = status.status
+				case errors.As(runErr, &exchange):
+					code = exchange.Status
+				case errors.As(runErr, &blob):
+					code = blob.Status
+				}
+				if code == 401 || code == 403 || errors.As(runErr, &refusal) {
+					r.Reason = "action required (check login, access or binding): " + r.Reason
+				}
 				out.Failed++
 			}
 		}
