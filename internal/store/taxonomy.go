@@ -57,6 +57,8 @@ const (
 	TypeGateDismissed         = "gate.dismissed"
 	TypeGateDeclared          = "gate.declared"
 	TypeGateExemptionRepaired = "gate.exemption-repaired"
+	TypeGateSealObserved      = "gate.seal-observed"
+	TypeGateAdopted           = "gate.adopted"
 
 	// Config — one Repo-tier key set to one value. subject = the Repo, because
 	// config keys at Repo and clones may not diverge (D42).
@@ -336,13 +338,19 @@ const TypeWorkSnapshot = "work.snapshot"
 // V16Taxonomy adds public snapshot roots without changing private v15 history.
 var V16Taxonomy = []EventType{durable(TypeWorkSnapshot, Family("transfer"))}
 
+// V18Taxonomy separates local seal observations from portable adoption facts.
+var V18Taxonomy = []EventType{
+	durable(TypeGateSealObserved, FamilyGate),
+	durable(TypeGateAdopted, FamilyGate),
+}
+
 // taxonomySets is one slice per numbered migration that seeds event types.
 // P1Taxonomy is v1's frozen content and is never edited: a later phase adds its
 // types as a *new* slice, seeded by its own migration and appended here. That is
 // what keeps "never edit a shipped migration; append" structural rather than
 // remembered — the migration's INSERT is generated from the same slice that
 // stamp-time validation reads, so the two cannot drift.
-var taxonomySets = [][]EventType{P1Taxonomy, V2Taxonomy, V3Taxonomy, V4Taxonomy, V5Taxonomy, V6Taxonomy, V7Taxonomy, V9Taxonomy, V11Taxonomy, V13Taxonomy, V14Taxonomy, V15Taxonomy, V16Taxonomy, V17Taxonomy}
+var taxonomySets = [][]EventType{P1Taxonomy, V2Taxonomy, V3Taxonomy, V4Taxonomy, V5Taxonomy, V6Taxonomy, V7Taxonomy, V9Taxonomy, V11Taxonomy, V13Taxonomy, V14Taxonomy, V15Taxonomy, V16Taxonomy, V17Taxonomy, V18Taxonomy}
 
 // registeredTypes is every event type this binary knows about, across every
 // taxonomy set.

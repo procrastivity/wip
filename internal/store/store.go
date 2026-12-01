@@ -349,6 +349,9 @@ func (s *Store) verifyTaxonomy(ctx context.Context) error {
 	if s.version >= 16 {
 		types = append(types, V16Taxonomy...)
 	}
+	if s.version >= 18 {
+		types = append(types, V18Taxonomy...)
+	}
 	for _, t := range types {
 		if !known[t.Type] {
 			return fmt.Errorf(
@@ -457,7 +460,25 @@ func (s *Store) Commit(ctx context.Context, req Request, decide func(context.Con
 	if len(drafts) == 0 {
 		return nil, ErrNoEvent
 	}
-
+	// Imported snapshots do not establish local seals. Only a lifecycle
+	// finish or a local satisfaction can transition work into sealed.
+	observing := false
+	for _, d := range drafts {
+		switch d.Type {
+		case TypeMatterFinished, TypeStageFinished, TypeStepFinished, TypeGateClosed, TypeGateDismissed, TypeGateExemptionRepaired:
+			observing, err = handle.gateObservationStarted(ctx, req.Env.Repo)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	var priorSeals []string
+	if observing {
+		priorSeals, err = handle.sealedNodes(ctx, req.Env.Repo)
+		if err != nil {
+			return nil, err
+		}
+	}
 	events := make([]Event, len(drafts))
 	for i, d := range drafts {
 		ev, err := s.stamp(req, d)
@@ -492,6 +513,11 @@ func (s *Store) Commit(ctx context.Context, req Request, decide func(context.Con
 					return nil, err
 				}
 			}
+		}
+	}
+	if observing {
+		if err := s.observeLocalSeals(ctx, tx, req.Env.Repo, priorSeals); err != nil {
+			return nil, err
 		}
 	}
 

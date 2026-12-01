@@ -121,6 +121,14 @@ func (v View) EffectiveGateRequirements(ctx context.Context, target Node) ([]Gat
 				if err != nil {
 					return nil, err
 				}
+				// An adoption can preserve this sealed descendant without
+				// exempting its still-in-progress ancestor or later siblings.
+				if !exempt && current.ID != target.ID {
+					exempt, err = v.gateExemptOnNode(ctx, target.Repo, target.ID, declaration.Gate)
+					if err != nil {
+						return nil, err
+					}
+				}
 				if exempt {
 					requirement.State = GateRequirementExempt
 				}

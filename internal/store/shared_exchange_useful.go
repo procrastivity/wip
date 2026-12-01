@@ -80,7 +80,7 @@ var experimentPortableTypeNames = []string{
 	TypeBacklogEntered, TypeBacklogPlanned, TypeBacklogDeclined, TypeBacklogDelegated,
 	TypeContentCreated, TypeContentAppended,
 	TypeDependencyAdded, TypeDependencyRemoved,
-	TypeGateDeclared, TypeGateExemptionRepaired, TypeGateClosed, TypeGateDismissed,
+	TypeGateDeclared, TypeGateExemptionRepaired, TypeGateClosed, TypeGateDismissed, TypeGateAdopted,
 	TypeReferenceAdded, TypeReferenceRemoved, TypeReferenceRebound,
 }
 

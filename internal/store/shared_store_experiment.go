@@ -388,7 +388,8 @@ type ExperimentAcknowledgement struct {
 }
 
 // EnableSharedStoreExperiment creates only lab tables, on explicit invocation.
-// Normal Open and normal migrations do not create or consult these tables.
+// It also starts local seal observations before any exchange history arrives.
+// Normal Open and normal migrations do not create these lab tables.
 func (s *Store) EnableSharedStoreExperiment(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -418,6 +419,18 @@ func (s *Store) EnableSharedStoreExperiment(ctx context.Context) error {
 	 BEGIN SELECT RAISE(ABORT, 'experiment source is immutable'); END;`)
 	if err != nil {
 		return err
+	}
+	if err := s.loadFloorFrom(ctx, tx); err != nil {
+		return err
+	}
+	repos, err := (View{q: tx, schemaVersion: s.version}).Repos(ctx)
+	if err != nil {
+		return err
+	}
+	for _, repo := range repos {
+		if err := s.startGateObservations(ctx, tx, repo.ID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -781,6 +794,14 @@ func (s *Store) experimentImport(ctx context.Context, source ExperimentSource, r
 			return ExperimentDecision{}, fmt.Errorf("experiment: immutable action identity reused by another source group")
 		}
 	}
+	if len(binding) == 0 {
+		if err := s.loadFloorFrom(ctx, tx); err != nil {
+			return ExperimentDecision{}, err
+		}
+		if err := s.recordGateAdoptions(ctx, tx, source, repo); err != nil {
+			return ExperimentDecision{}, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO experiment_sources VALUES (?, ?, '', ?)`, key, string(raw), repo); err != nil {
 		return ExperimentDecision{}, err
 	}
@@ -915,7 +936,7 @@ func (s *Store) experimentEvaluate(ctx context.Context, tx *sql.Tx, group string
 			// refuses any subject that is not the Repo, so the remap must
 			// land before classification and stamping see one pair; a
 			// subject naming anything else stays put and conflicts.
-			if a.Event.Type == TypeGateDeclared && a.Event.Subject == sourceRepo {
+			if (a.Event.Type == TypeGateDeclared || a.Event.Type == TypeGateAdopted) && a.Event.Subject == sourceRepo {
 				a.Event.Subject = target
 			}
 		}
@@ -1079,6 +1100,9 @@ func experimentClassify(ctx context.Context, v View, a ExperimentAction, subject
 	}
 	if e.Type == TypeDependencyAdded || e.Type == TypeDependencyRemoved {
 		return experimentClassifyDependency(ctx, v, a)
+	}
+	if e.Type == TypeGateAdopted {
+		return experimentClassifyGateAdopted(ctx, v, a)
 	}
 	if e.Type == TypeGateDeclared || e.Type == TypeGateClosed ||
 		e.Type == TypeGateDismissed || e.Type == TypeGateExemptionRepaired {
@@ -1322,10 +1346,22 @@ func experimentEvidence(ctx context.Context, v View, source ExperimentSource, ta
 		// lands under the paired Repo, so evidence must watch that subject
 		// rather than the source-space one.
 		subject := a.Event.Subject
-		if target != "" && a.Event.Type == TypeGateDeclared && subject == a.Event.Repo {
+		if target != "" && (a.Event.Type == TypeGateDeclared || a.Event.Type == TypeGateAdopted) && subject == a.Event.Repo {
 			subject = target
 		}
 		subjects[subject] = true
+		if a.Event.Type == TypeGateAdopted {
+			if p, err := validateGateAdoption(a.Event); err == nil {
+				for _, seal := range p.Seals {
+					subjects[seal.Node] = true
+				}
+				mapped, err := experimentMappedEvidence(ctx, v, p.DeclarationID, target)
+				if err != nil {
+					return nil, err
+				}
+				evidence = append(evidence, "mapping:"+p.DeclarationID+":"+mapped)
+			}
+		}
 		if a.Event.Type == TypeStageCreated || a.Event.Type == TypeStepCreated || a.Event.Type == TypeStepInserted {
 			var p NodeBirth
 			if decodeStrict(a.Event, &p) == nil {
@@ -1575,7 +1611,7 @@ func (s *Store) experimentActivitySnapshot(ctx context.Context, localOrigin, rep
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM experiment_effects WHERE id=?`, e.ID).Scan(&effect); err != nil {
 			return nil, err
 		}
-		if effect != 0 || e.Actor == integrationEffectActor {
+		if effect != 0 || e.Actor == integrationEffectActor || e.Type == TypeGateSealObserved || e.Type == TypeGateAdopted {
 			continue
 		}
 		activities[e.ID] = ExperimentActivity{Event: e, Origin: localOrigin, Disposition: "local"}
@@ -1616,6 +1652,9 @@ func (s *Store) experimentActivitySnapshot(ctx context.Context, localOrigin, rep
 			return nil, err
 		}
 		for i, a := range d.Source.Actions {
+			if a.Event.Type == TypeGateAdopted || a.Event.Type == TypeGateSealObserved {
+				continue // Automatic preservation evidence is not reported work.
+			}
 			key := experimentKey(d.target, a.Event.ID)
 			activity := ExperimentActivity{Event: a.Event, Origin: d.Source.Host, Disposition: d.Disposition, ReceivedAt: received, LastRecordedEvaluationAt: evaluated, Acknowledgement: ack}
 			if e, ok := native[a.Event.ID]; ok && e.Actor != integrationEffectActor {

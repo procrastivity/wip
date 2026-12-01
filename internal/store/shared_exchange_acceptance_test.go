@@ -475,8 +475,8 @@ func TestLaravelExchangeCombinedReleaseFixture(t *testing.T) {
 	}
 
 	// The receiver's own work is untouched: same lifecycle, same bytes, same
-	// identities — and every appended event is an accounted integration
-	// effect, nothing else.
+	// identities. Imported work and the new requirement's empty receipt are
+	// accounted separately, without manufacturing local seal observations.
 	labState(t, sb, localStep.ID, store.InProgress)
 	if got, err := sb.Content(labCtx, local.ID, store.KindBrief); err != nil || !bytes.Equal(got, localBrief) {
 		t.Fatalf("receiver's local brief = %q (%v)", got, err)
@@ -487,9 +487,7 @@ func TestLaravelExchangeCombinedReleaseFixture(t *testing.T) {
 	if oc := mustNode(t, sb, occupant.ID); oc.Title != "Receiver Occupant" || oc.Locator != "taken" || oc.Lifecycle != store.Planned {
 		t.Fatalf("collided address was taken over: %+v", oc)
 	}
-	if appended := len(labEvents(t, sb)) - beforeSync; appended != effects {
-		t.Fatalf("receiver appended %d events for %d integrated effects", appended, effects)
-	}
+	labAssertGateReceiptTrail(t, sa, sb, b.repo, sourceGroup(t, sa, a.repo, store.TypeGateDeclared), beforeSync, effects)
 
 	// Neither non-active sibling project reached the feed or the receiver.
 	changes := labLaravelFeedAll(t, f)

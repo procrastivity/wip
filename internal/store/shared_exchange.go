@@ -745,6 +745,9 @@ func (s *Store) receiveExchangePage(ctx context.Context, b ExchangeBinding, afte
 	if err := checkExchangeBinding(ctx, tx, b); err != nil {
 		return err
 	}
+	if err := s.loadFloorFrom(ctx, tx); err != nil {
+		return err
+	}
 	for _, change := range changes {
 		if change.Version != 1 || change.Sequence != after+1 {
 			return fmt.Errorf("exchange: unsupported version or noncontiguous page")
@@ -778,6 +781,13 @@ func (s *Store) receiveExchangePage(ctx context.Context, b ExchangeBinding, afte
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO exchange_inbox(repo,sequence,envelope) VALUES(?,?,?)`, b.LocalRepo, change.Sequence, string(raw)); err != nil {
 			return err
+		}
+		// Knowledge begins at durable receipt, not a later inbox application
+		// or recheck after another process has completed more local work.
+		if errors.Is(err, sql.ErrNoRows) {
+			if err := s.recordGateAdoptions(ctx, tx, source, b.LocalRepo); err != nil {
+				return err
+			}
 		}
 		after = change.Sequence
 	}

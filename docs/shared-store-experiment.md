@@ -43,7 +43,8 @@ collision (including an unverified origin) is retained separately as a conflict,
 without reserving source/action IDs needed by a subsequent genuine self-echo.
 Exact collision retries are inert. These decisions are inspectable through
 `ExperimentActivities`; group-ID-only recheck/acknowledgement addresses canonical
-sources, not colliding claims. No existing-history repair/adoption is implemented.
+sources, not colliding claims. Previously learned requirements are not repaired
+automatically; prospective receiving-boundary preservation is described below.
 
 A missing compatible start gets a fresh local ID and the fixed actor
 `system:shared-store-experiment`. An equivalent start maps to the existing native
@@ -66,6 +67,65 @@ fill unknown local attribution from an incoming claim.
 Content IDs are also global: reuse is a retained conflict even when
 the existing row belongs to another subject or is tombstoned. Accepted bytes remain
 unchanged and unrelated later inbox records can still be processed.
+
+## Receiving gate requirements preserves proven prior seals
+
+Schema v18 adds local `gate.seal-observed` evidence and portable `gate.adopted`
+facts. A newly received requirement preserves work proven sealed before its
+receiving boundary. Done alone does not qualify. The original `gate.declared`
+payload, including its exemption snapshot, is unchanged; different source scales
+or snapshots still conflict rather than merge.
+
+Explicit exchange opt-in starts observations once for each existing Repo, before
+history is downloaded. Existing installations reconstruct pre-first-import seals
+and later genuinely local seal transitions from retained history using a rolled
+back projection replay. Later local finishes, closes, dismissals, and exemption
+repairs record only actual transitions into sealed, including descendants sealed
+by an enclosing gate close. Native birth or completion is not required. Imported
+Done and imported offline snapshots do not themselves establish observations.
+Existing declaration snapshots and portable adoption facts also prove prior
+seals; current eligibility still requires all previously effective requirements
+to be satisfied.
+
+First knowledge is frozen in the same writer transaction as inbox receipt, even
+if application is interrupted or the declaration waits for prerequisites. Direct
+imports freeze it when retaining the source. Each adoption names the original
+declaration ID and full snapshot, the observing store's local event-prefix
+boundary, and exact sealed nodes with observation references. The event type
+states the justification: sealed before receiving this requirement. References
+are retained evidence in that origin's namespace, not foreign clocks or new
+execution authority. Import validates declaration correspondence, snapshot, Repo,
+and applicable own/enclosing scale; like native declaration snapshots, this is
+source-attested evidence, not an independent cryptographic proof of a remote log.
+
+Declarations learned in one command share a pre-activation boundary. Split
+receipts preserve the same previously qualifying seals through explicit
+exemptions. A sealed descendant can be exempt from a newly enclosing requirement
+without exempting its unfinished ancestor or siblings. Declaration activation
+and applicable exemptions project atomically. Rebuild reads the recorded facts;
+it never recomputes eligibility. Empty adoption snapshots also persist, so
+retries, restart, recheck, unpair, and association reset cannot widen them.
+Removing a qualifying Step after receipt does not invalidate that frozen fact:
+replay resolves its retained identity and scope without reopening the Step.
+Incoming adoption claims still require live targets.
+
+Seal observations remain local-only. Adoption facts propagate to fresh hosts,
+which cannot manufacture prior seals merely by downloading Done before another
+receipt. Both automatic evidence types remain in history and diagnostics but
+do not count as reported work or create activity periods.
+
+Already-known declarations are not a new adoption opportunity. No existing
+incident is repaired automatically; a pre-policy pending declaration without a
+recorded receipt boundary cannot acquire a fresh exemption on recheck. Missing
+history that prevents observation reconstruction fails rather than granting an
+unproven exemption. Owner-attested original-declaration-boundary repair is
+unchanged and does not become receiving-adoption repair.
+
+Disposable coverage, without hosted data or credentials:
+
+```sh
+nix develop -c go test -tags sharedstoreexperiment ./internal/store -run '^(TestSharedStoreGateAdoption|TestGateAdoption)' -count=1 -v
+```
 
 ## Explicit reconsideration is separate from delivery
 

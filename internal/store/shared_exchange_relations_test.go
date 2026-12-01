@@ -5,8 +5,11 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -1093,6 +1096,44 @@ func labPortableTrail(t *testing.T, s *store.Store, actor store.Actor, subjects 
 	return out
 }
 
+// These fixtures receive one new requirement and have no previously sealed
+// targets. Account for its explicit empty receipt alongside the imported work;
+// unexpected local events or manufactured seal observations still fail.
+func labAssertGateReceiptTrail(t *testing.T, source, s *store.Store, repo, declaration string, before, effects int) {
+	t.Helper()
+	var original store.GateDeclared
+	for _, ev := range labEvents(t, source) {
+		if ev.ID == declaration {
+			if err := json.Unmarshal(ev.Payload, &original); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if original.Gate != "wire-gate" || original.Scale != store.ScaleStep {
+		t.Fatalf("fixture lacks its expected native declaration: %+v", original)
+	}
+	events := labEvents(t, s)
+	imported, adoptions := 0, 0
+	for _, ev := range events[before:] {
+		if ev.Actor == store.SystemActor("shared-store-experiment") {
+			imported++
+			continue
+		}
+		var p store.GateAdopted
+		if ev.Type != store.TypeGateAdopted || ev.Actor != store.SystemActor("gate-adoption") || ev.Repo != repo || ev.Subject != repo {
+			t.Fatalf("unexpected locally generated receipt event: %+v", ev)
+		}
+		if err := json.Unmarshal(ev.Payload, &p); err != nil || p.DeclarationID != declaration || p.Boundary != events[before-1].ID ||
+			!reflect.DeepEqual(p.Declaration, original) || len(p.Seals) != 0 {
+			t.Fatalf("receipt widened or changed the new requirement: %+v, %v", p, err)
+		}
+		adoptions++
+	}
+	if imported != effects || adoptions != 1 {
+		t.Fatalf("receiver appended %d imported events and %d adoptions; want %d effects and one empty receipt", imported, adoptions, effects)
+	}
+}
+
 // Step-3 flagship over real Laravel/PostgreSQL transport: the whole
 // relations family — dependencies and their removal, the gate
 // declaration/exemption/close/dismiss arc, reference rebinds and a linked
@@ -1170,7 +1211,7 @@ func TestLaravelExchangeRelationsWire(t *testing.T) {
 	if st.Evaluated != st.Downloaded || int64(st.Integrated+st.Conflicts) != st.Evaluated {
 		t.Fatalf("receiver did not evaluate every download exactly once: %+v", st)
 	}
-	// Every appended event is an accounted integration effect.
+	// Imported work and the new requirement's explicit receipt are separate.
 	decisions, err := sb.ExperimentActivities(labCtx)
 	if err != nil {
 		t.Fatal(err)
@@ -1185,9 +1226,7 @@ func TestLaravelExchangeRelationsWire(t *testing.T) {
 		}
 		effects += len(d.Effects)
 	}
-	if appended := len(labEvents(t, sb)) - beforeSync; appended != effects {
-		t.Fatalf("receiver appended %d events for %d integrated effects", appended, effects)
-	}
+	labAssertGateReceiptTrail(t, sa, sb, b.repo, sourceGroup(t, sa, a.repo, store.TypeGateDeclared), beforeSync, effects)
 	labAssertRelations(t, sa, sb, b.repo, work, localEdge)
 
 	// The receiver's own work is untouched: same lifecycle, same gate
@@ -1572,4 +1611,598 @@ func TestSharedStoreDependencyMissingTargetProceeds(t *testing.T) {
 		}
 	}
 	sourceDecision(t, f.sb, missingGroup, "pending")
+}
+
+func adoptionCompletion(t *testing.T, s *store.Store, node string, sealed bool, exemptions ...string) {
+	t.Helper()
+	n, err := s.Node(labCtx, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.NodeCompletion(labCtx, n)
+	if err != nil || c.Sealed != sealed {
+		t.Fatalf("completion of %s = %+v, %v; want sealed=%v", node, c, err, sealed)
+	}
+	for _, gate := range exemptions {
+		found := false
+		for _, r := range c.Requirements {
+			if r.Gate == gate && r.State == store.GateRequirementExempt {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%s lacks exempt %s: %+v", node, gate, c.Requirements)
+		}
+	}
+}
+
+// Real exchange HTTP, three independent stores, and split receipt. Only the
+// Step sealed by a local close qualifies; its Done sibling and unfinished
+// enclosing Matter do not. The second gate cannot erase the first prior seal.
+func TestSharedStoreGateAdoptionPreservesSealsAcrossHosts(t *testing.T) {
+	f := newRelationFixture(t)
+	if err := f.sb.DeclareGate(labCtx, f.b.repo, "known", store.ScaleStep); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []store.Node{f.step1, f.step2} {
+		if _, err := writesurface.Start(labCtx, f.sb, store.ActorHuman, f.b.repo, step.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writesurface.Finish(labCtx, f.sb, store.ActorHuman, f.b.repo, step.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := writesurface.CloseGate(labCtx, f.sb, store.ActorHuman, f.b.repo, "known", f.step1.ID); err != nil {
+		t.Fatal(err)
+	}
+	adoptionCompletion(t, f.sb, f.step1.ID, true)
+	adoptionCompletion(t, f.sb, f.step2.ID, false)
+	for _, spec := range []struct {
+		gate  string
+		scale store.Scale
+	}{{"new-step", store.ScaleStep}, {"new-enclosing", store.ScaleMatter}} {
+		if err := f.sa.DeclareGate(labCtx, f.a.repo, spec.gate, spec.scale); err != nil {
+			t.Fatal(err)
+		}
+		group := sourceGroup(t, f.sa, f.a.repo, store.TypeGateDeclared)
+		exchangePass(t, f.sa, f.ca, f.ba, group)
+		exchangePass(t, f.sb, f.cb, f.bb)
+		adoptionCompletion(t, f.sb, f.step1.ID, true, spec.gate)
+		adoptionCompletion(t, f.sb, f.step2.ID, false)
+	}
+	if exempt, err := f.sb.GateExempt(labCtx, f.b.repo, f.matter.ID, "new-enclosing"); err != nil || exempt {
+		t.Fatalf("unfinished ancestor exemption = %v, %v", exempt, err)
+	}
+	// Source declarations are still exactly their original empty snapshots.
+	for _, ev := range labEvents(t, f.sb) {
+		if ev.Type == store.TypeGateDeclared {
+			var d store.GateDeclared
+			if err := json.Unmarshal(ev.Payload, &d); err != nil || len(d.Exempt) != 0 {
+				t.Fatalf("source declaration rewritten: %s, %v", ev.Payload, err)
+			}
+		}
+	}
+	if _, err := f.sb.RunExchange(labCtx, f.cb, f.b.repo); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh host receives completed history AND the originating adoption
+	// evidence. It converges without minting its own prior seals.
+	c, sc := exchangeHost(t)
+	bc := exchangeBind(t, sc, c, f.ba.Endpoint)
+	exchangePass(t, sc, f.ca, bc)
+	adoptionCompletion(t, sc, f.step1.ID, true, "new-step", "new-enclosing")
+	adoptionCompletion(t, sc, f.step2.ID, false)
+	for _, s := range []*store.Store{f.sb, sc} {
+		before := len(labEvents(t, s))
+		labRebuild(t, s)
+		if len(labEvents(t, s)) != before {
+			t.Fatal("rebuild manufactured evidence")
+		}
+		adoptionCompletion(t, s, f.step1.ID, true, "new-step", "new-enclosing")
+		adoptionCompletion(t, s, f.step2.ID, false)
+	}
+	before := len(labEvents(t, f.sb))
+	exchangePass(t, f.sb, f.cb, f.bb)
+	if len(labEvents(t, f.sb)) != before {
+		t.Fatal("echo minted another preservation boundary")
+	}
+	if err := f.sb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.sb = labOpen(t, f.b.db)
+	if err := f.sb.UnpairExchange(labCtx, f.b.repo); err != nil {
+		t.Fatal(err)
+	}
+	status, err := f.sb.PairExchange(labCtx, f.b.repo, f.ba.Endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchangePass(t, f.sb, f.cb, status.Binding)
+	adoptionCompletion(t, f.sb, f.step1.ID, true, "new-step", "new-enclosing")
+	if len(labEvents(t, f.sb)) != before {
+		t.Fatal("reopen/rebind moved adoption knowledge")
+	}
+	// The fresh host can use received preservation evidence against a later
+	// requirement without native birth, finish, or close events of its own.
+	if err := f.sa.DeclareGate(labCtx, f.a.repo, "later-stage", store.ScaleStage); err != nil {
+		t.Fatal(err)
+	}
+	exchangePass(t, f.sa, f.ca, f.ba, sourceGroup(t, f.sa, f.a.repo, store.TypeGateDeclared))
+	exchangePass(t, sc, f.ca, bc)
+	adoptionCompletion(t, sc, f.step1.ID, true, "new-step", "new-enclosing", "later-stage")
+	adoptionCompletion(t, sc, f.step2.ID, false)
+}
+
+// Merely downloading Done cannot manufacture a prior seal, even if the gate
+// arrives in another pass. A subsequent real LOCAL close can establish a seal
+// for imported work, and that seal qualifies against the next new requirement.
+func TestSharedStoreGateAdoptionDownloadedDoneNeedsLocalSeal(t *testing.T) {
+	for _, scale := range []store.Scale{store.ScaleStep, store.ScaleStage, store.ScaleMatter} {
+		t.Run(string(scale), func(t *testing.T) {
+			f := newRelationFixture(t)
+			if err := f.sa.DeclareGate(labCtx, f.a.repo, "first", scale); err != nil {
+				t.Fatal(err)
+			}
+			first := sourceGroup(t, f.sa, f.a.repo, store.TypeGateDeclared)
+			started, err := writesurface.Start(labCtx, f.sa, store.ActorHuman, f.a.repo, f.step1.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := writesurface.Finish(labCtx, f.sa, store.ActorHuman, f.a.repo, f.step1.ID); err != nil {
+				t.Fatal(err)
+			}
+			finished := sourceGroup(t, f.sa, f.step1.ID, store.TypeStepFinished)
+			exchangePass(t, f.sa, f.ca, f.ba, started[0].Correlation, finished)
+			exchangePass(t, f.sb, f.cb, f.bb)
+			adoptionCompletion(t, f.sb, f.step1.ID, true)
+			exchangePass(t, f.sa, f.ca, f.ba, first)
+			exchangePass(t, f.sb, f.cb, f.bb)
+			adoptionCompletion(t, f.sb, f.step1.ID, false)
+			if exempt, err := f.sb.GateExempt(labCtx, f.b.repo, f.step1.ID, "first"); err != nil || exempt {
+				t.Fatalf("downloaded Done was preserved: %v, %v", exempt, err)
+			}
+			closing := f.step1.ID
+			switch scale {
+			case store.ScaleStage:
+				closing = f.stage.ID
+			case store.ScaleMatter:
+				closing = f.matter.ID
+			}
+			if _, err := writesurface.CloseGate(labCtx, f.sb, store.ActorHuman, f.b.repo, "first", closing); err != nil {
+				t.Fatal(err)
+			}
+			adoptionCompletion(t, f.sb, f.step1.ID, true)
+			if err := f.sa.DeclareGate(labCtx, f.a.repo, "second", store.ScaleStep); err != nil {
+				t.Fatal(err)
+			}
+			exchangePass(t, f.sa, f.ca, f.ba, sourceGroup(t, f.sa, f.a.repo, store.TypeGateDeclared))
+			exchangePass(t, f.sb, f.cb, f.bb)
+			adoptionCompletion(t, f.sb, f.step1.ID, true, "second")
+			labRebuild(t, f.sb)
+			adoptionCompletion(t, f.sb, f.step1.ID, true, "second")
+		})
+	}
+}
+
+func TestSharedStoreGateAdoptionPendingBoundary(t *testing.T) {
+	f := newRelationFixture(t)
+	if _, err := writesurface.Start(labCtx, f.sb, store.ActorHuman, f.b.repo, f.step1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writesurface.Finish(labCtx, f.sb, store.ActorHuman, f.b.repo, f.step1.ID); err != nil {
+		t.Fatal(err)
+	}
+	late, err := writesurface.CreateStep(labCtx, f.sa, store.ActorHuman, f.a.repo, f.stage.ID, "Source exemption")
+	if err != nil {
+		t.Fatal(err)
+	}
+	birth := sourceGroup(t, f.sa, late.ID, store.TypeStepCreated)
+	if _, err := writesurface.Start(labCtx, f.sa, store.ActorHuman, f.a.repo, late.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writesurface.Finish(labCtx, f.sa, store.ActorHuman, f.a.repo, late.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sa.DeclareGate(labCtx, f.a.repo, "pending-new", store.ScaleStep); err != nil {
+		t.Fatal(err)
+	}
+	declaration := sourceGroup(t, f.sa, f.a.repo, store.TypeGateDeclared)
+	exchangePass(t, f.sa, f.ca, f.ba, declaration)
+	exchangePass(t, f.sb, f.cb, f.bb)
+	sourceDecision(t, f.sb, declaration, "pending")
+	// Work completed after knowledge but before activation must not enter the
+	// frozen adoption snapshot, even after reopening and repeated receipt.
+	if _, err := writesurface.Start(labCtx, f.sb, store.ActorHuman, f.b.repo, f.step2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writesurface.Finish(labCtx, f.sb, store.ActorHuman, f.b.repo, f.step2.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.sb.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.sb = labOpen(t, f.b.db)
+	exchangePass(t, f.sb, f.cb, f.bb)
+	exchangePass(t, f.sa, f.ca, f.ba, birth)
+	exchangePass(t, f.sb, f.cb, f.bb)
+	sourceDecision(t, f.sb, declaration, "integrated")
+	adoptionCompletion(t, f.sb, f.step1.ID, true, "pending-new")
+	adoptionCompletion(t, f.sb, f.step2.ID, false)
+	// Divergent original snapshots still conflict, rather than being unioned
+	// with either the source snapshot or the receiving adoption exemption.
+	for _, spec := range []struct {
+		scale  store.Scale
+		reason string
+	}{{store.ScaleStep, "snapshots differ"}, {store.ScaleMatter, "different scale"}} {
+		other, so := exchangeHost(t)
+		if err := so.DeclareGate(labCtx, other.repo, "pending-new", spec.scale); err != nil {
+			t.Fatal(err)
+		}
+		source, err := so.ExperimentExport(labCtx, "other", sourceGroup(t, so, other.repo, store.TypeGateDeclared))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision, err := f.sb.ExperimentImportBound(labCtx, source, f.b.repo)
+		if err != nil || decision.Disposition != "conflict" || !strings.Contains(decision.Reason, spec.reason) {
+			t.Fatalf("incompatible %s declaration = %+v, %v", spec.scale, decision, err)
+		}
+	}
+	labRebuild(t, f.sb)
+	adoptionCompletion(t, f.sb, f.step1.ID, true, "pending-new")
+	adoptionCompletion(t, f.sb, f.step2.ID, false)
+}
+
+// The historical lifecycle exception must not turn downloaded Done into a
+// local seal, regardless of whether the gate arrives before or after recovery.
+func TestSharedStoreGateAdoptionDelayedLifecycle(t *testing.T) {
+	for _, backend := range []string{"feed", "laravel"} {
+		for _, order := range []string{"gate-first", "lifecycle-first"} {
+			t.Run(backend+"/"+order, func(t *testing.T) {
+				_, endpoint := newLabExchangeFeed(t)
+				ca := store.ExchangeClient{HTTP: http.DefaultClient}
+				cb := ca
+				if backend == "laravel" {
+					cloud := startLaravelFixture(t)
+					endpoint = cloud.endpoint()
+					ca.Token, cb.Token = cloud.Owner, cloud.Member
+				}
+				a, sa := exchangeHost(t)
+				b, sb := exchangeHost(t)
+				c, sc := exchangeHost(t)
+				ba := exchangeBind(t, sa, a, endpoint)
+				bb := exchangeBind(t, sb, b, endpoint)
+				bc := exchangeBind(t, sc, c, endpoint)
+				matter, err := writesurface.CreateMatter(labCtx, sa, store.ActorHuman, a.repo, "Delayed", "delayed")
+				if err != nil {
+					t.Fatal(err)
+				}
+				step, err := writesurface.CreateStep(labCtx, sa, store.ActorHuman, a.repo, matter.ID, "Step")
+				if err != nil {
+					t.Fatal(err)
+				}
+				exchangePass(t, sa, ca, ba, sourceGroup(t, sa, matter.ID, store.TypeMatterCreated), sourceGroup(t, sa, step.ID, store.TypeStepCreated))
+				exchangePass(t, sb, cb, bb)
+				if _, err := writesurface.Start(labCtx, sa, store.ActorHuman, a.repo, matter.ID); err != nil {
+					t.Fatal(err)
+				}
+				exchangePass(t, sa, ca, ba, sourceGroup(t, sa, matter.ID, store.TypeMatterStarted))
+				exchangePass(t, sb, cb, bb)
+				if _, err := writesurface.Start(labCtx, sa, store.ActorHuman, a.repo, step.ID); err != nil {
+					t.Fatal(err)
+				}
+				start := sourceGroup(t, sa, step.ID, store.TypeStepStarted)
+				if _, err := writesurface.Finish(labCtx, sa, store.ActorHuman, a.repo, step.ID); err != nil {
+					t.Fatal(err)
+				}
+				finish := sourceGroup(t, sa, step.ID, store.TypeStepFinished)
+				if _, err := writesurface.Finish(labCtx, sa, store.ActorHuman, a.repo, matter.ID); err != nil {
+					t.Fatal(err)
+				}
+				exchangePass(t, sa, ca, ba, sourceGroup(t, sa, matter.ID, store.TypeMatterFinished), finish)
+				exchangePass(t, sb, cb, bb)
+				sourceDecision(t, sb, finish, "pending")
+				gate := func(name string) {
+					t.Helper()
+					if err := sc.DeclareGate(labCtx, c.repo, name, store.ScaleStep); err != nil {
+						t.Fatal(err)
+					}
+					exchangePass(t, sc, ca, bc, sourceGroup(t, sc, c.repo, store.TypeGateDeclared))
+					exchangePass(t, sb, cb, bb)
+				}
+				if order == "gate-first" {
+					gate("first")
+				}
+				exchangePass(t, sa, ca, ba, start)
+				exchangePass(t, sb, cb, bb)
+				sourceDecision(t, sb, start, "integrated")
+				sourceDecision(t, sb, finish, "integrated")
+				if order == "lifecycle-first" {
+					gate("first")
+				}
+				adoptionCompletion(t, sb, step.ID, false)
+				for _, ev := range labEvents(t, sb) {
+					if ev.Type != store.TypeGateSealObserved {
+						continue
+					}
+					var p store.GateSealObserved
+					if err := json.Unmarshal(ev.Payload, &p); err != nil || slices.Contains(p.Sealed, step.ID) {
+						t.Fatalf("imported lifecycle earned local seal evidence: %s, %v", ev.Payload, err)
+					}
+				}
+				if exempt, err := sb.GateExempt(labCtx, b.repo, step.ID, "first"); err != nil || exempt {
+					t.Fatalf("downloaded completion was preserved: %v, %v", exempt, err)
+				}
+				if _, err := writesurface.CloseGate(labCtx, sb, store.ActorHuman, b.repo, "first", step.ID); err != nil {
+					t.Fatal(err)
+				}
+				gate("second")
+				adoptionCompletion(t, sb, step.ID, true, "second")
+				for range 2 {
+					exchangePass(t, sb, cb, bb)
+				}
+				labRebuild(t, sb)
+				adoptionCompletion(t, sb, step.ID, true, "second")
+			})
+		}
+	}
+}
+
+type adoptionInterruptedDownload struct{}
+
+func (adoptionInterruptedDownload) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == http.MethodGet && r.URL.Query().Get("after") == "1" {
+		return nil, errors.New("disposable interruption after the first durable page")
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Removing work after durable receipt cannot invalidate its frozen adoption
+// evidence or prevent later, unrelated records from reaching the receiver.
+func TestSharedStoreGateAdoptionRemovedTarget(t *testing.T) {
+	for _, backend := range []string{"feed", "laravel"} {
+		for _, boundary := range []string{"interrupted", "pending"} {
+			t.Run(backend+"/"+boundary, func(t *testing.T) {
+				_, endpoint := newLabExchangeFeed(t)
+				ca := store.ExchangeClient{HTTP: http.DefaultClient}
+				cb := ca
+				if backend == "laravel" {
+					cloud := startLaravelFixture(t)
+					endpoint = cloud.endpoint()
+					ca.Token, cb.Token = cloud.Owner, cloud.Member
+				}
+				a, sa := exchangeHost(t)
+				b, sb := exchangeHost(t)
+				ba := exchangeBind(t, sa, a, endpoint)
+				bb := exchangeBind(t, sb, b, endpoint)
+				matter, err := writesurface.CreateMatter(labCtx, sb, store.ActorHuman, b.repo, "Local", "local")
+				if err != nil {
+					t.Fatal(err)
+				}
+				step, err := writesurface.CreateStep(labCtx, sb, store.ActorHuman, b.repo, matter.ID, "Sealed before receipt")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := writesurface.Start(labCtx, sb, store.ActorHuman, b.repo, step.ID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := writesurface.Finish(labCtx, sb, store.ActorHuman, b.repo, step.ID); err != nil {
+					t.Fatal(err)
+				}
+				var prerequisite string
+				if boundary == "pending" {
+					parent, err := writesurface.CreateMatter(labCtx, sa, store.ActorHuman, a.repo, "Source", "source")
+					if err != nil {
+						t.Fatal(err)
+					}
+					node, err := writesurface.CreateStep(labCtx, sa, store.ActorHuman, a.repo, parent.ID, "Source exemption")
+					if err != nil {
+						t.Fatal(err)
+					}
+					exchangePass(t, sa, ca, ba, sourceGroup(t, sa, parent.ID, store.TypeMatterCreated))
+					exchangePass(t, sb, cb, bb)
+					prerequisite = sourceGroup(t, sa, node.ID, store.TypeStepCreated)
+					if _, err := writesurface.Start(labCtx, sa, store.ActorHuman, a.repo, node.ID); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := writesurface.Finish(labCtx, sa, store.ActorHuman, a.repo, node.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := sa.DeclareGate(labCtx, a.repo, "new-step", store.ScaleStep); err != nil {
+					t.Fatal(err)
+				}
+				declaration := sourceGroup(t, sa, a.repo, store.TypeGateDeclared)
+				exchangePass(t, sa, ca, ba, declaration)
+				if boundary == "interrupted" {
+					interrupted := cb
+					interrupted.HTTP = &http.Client{Transport: adoptionInterruptedDownload{}}
+					if err := sb.ExchangePass(labCtx, interrupted, bb, nil); err == nil {
+						t.Fatal("expected interruption after durable gate receipt")
+					}
+				} else {
+					exchangePass(t, sb, cb, bb)
+					sourceDecision(t, sb, declaration, "pending")
+				}
+				var frozen store.Event
+				for _, ev := range labEvents(t, sb) {
+					if ev.Type == store.TypeGateAdopted {
+						frozen = ev
+					}
+				}
+				var adoption store.GateAdopted
+				if err := json.Unmarshal(frozen.Payload, &adoption); err != nil || len(adoption.Seals) != 1 || adoption.Seals[0].Node != step.ID {
+					t.Fatalf("receipt did not freeze the local seal: %+v, %v", adoption, err)
+				}
+				if err := writesurface.RemoveStep(labCtx, sb, store.ActorHuman, b.repo, step.ID, "removed after receipt"); err != nil {
+					t.Fatal(err)
+				}
+				following, err := writesurface.CreateMatter(labCtx, sa, store.ActorHuman, a.repo, "Following", "following")
+				if err != nil {
+					t.Fatal(err)
+				}
+				groups := []string{sourceGroup(t, sa, following.ID, store.TypeMatterCreated)}
+				if prerequisite != "" {
+					groups = append([]string{prerequisite}, groups...)
+				}
+				exchangePass(t, sa, ca, ba, groups...)
+				if err := sb.Close(); err != nil {
+					t.Fatal(err)
+				}
+				sb = labOpen(t, b.db)
+				for range 2 {
+					exchangePass(t, sb, cb, bb)
+				}
+				sourceDecision(t, sb, declaration, "integrated")
+				if _, err := sb.Node(labCtx, following.ID); err != nil {
+					t.Fatal("later inbox record did not apply", err)
+				}
+				labRebuild(t, sb)
+				if removed, err := sb.Tombstoned(labCtx, step.ID); err != nil || !removed {
+					t.Fatalf("adoption reopened removed work: %v, %v", removed, err)
+				}
+				if exempt, err := sb.GateExempt(labCtx, b.repo, step.ID, "new-step"); err != nil || !exempt {
+					t.Fatalf("frozen exemption lost: %v, %v", exempt, err)
+				}
+				for _, ev := range labEvents(t, sb) {
+					if ev.Type == store.TypeGateAdopted && !reflect.DeepEqual(ev, frozen) {
+						t.Fatal("receipt evidence changed after removal/retry/rebuild")
+					}
+				}
+			})
+		}
+	}
+}
+
+// A download interruption occurs after durable receipt but before inbox
+// application. Later local completion and two overlapping sync processes must
+// not widen that receipt, duplicate its evidence, or partially activate gates.
+func TestSharedStoreGateAdoptionInterruptedConcurrentProcesses(t *testing.T) {
+	if path := os.Getenv("WIP_GATE_ADOPTION_TEST_DB"); path != "" {
+		s, err := store.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		ctx, cancel := context.WithTimeout(labCtx, 20*time.Second)
+		defer cancel()
+		if _, err := s.RunExchange(ctx, store.ExchangeClient{HTTP: http.DefaultClient}, os.Getenv("WIP_GATE_ADOPTION_TEST_REPO")); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	_, endpoint := newLabExchangeFeed(t)
+	a, sa := exchangeHost(t)
+	b, sb := exchangeHost(t)
+	ba := exchangeBind(t, sa, a, endpoint)
+	paired, err := sb.PairExchange(labCtx, b.repo, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bb := paired.Binding
+	client := store.ExchangeClient{HTTP: http.DefaultClient}
+	var nodes []store.Node
+	for _, title := range []string{"Before receipt", "After receipt"} {
+		n, err := writesurface.CreateMatter(labCtx, sb, store.ActorHuman, b.repo, title, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writesurface.Start(labCtx, sb, store.ActorHuman, b.repo, n.ID); err != nil {
+			t.Fatal(err)
+		}
+		nodes = append(nodes, n)
+	}
+	if _, err := writesurface.Finish(labCtx, sb, store.ActorHuman, b.repo, nodes[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Both requirements arrive in one source command and share pre-activation
+	// eligibility. No source declaration exemption is available to help them.
+	events, err := sa.Commit(labCtx, store.Request{Actor: store.ActorHuman, Env: store.Env{Repo: a.repo}}, func(context.Context, *store.Tx) ([]store.Draft, error) {
+		return []store.Draft{
+			{Type: store.TypeGateDeclared, Subject: a.repo, Payload: store.GateDeclared{Gate: "batch-one", Scale: store.ScaleMatter}},
+			{Type: store.TypeGateDeclared, Subject: a.repo, Payload: store.GateDeclared{Gate: "batch-two", Scale: store.ScaleMatter}},
+		}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchangePass(t, sa, client, ba, events[0].Correlation)
+	interrupted := store.ExchangeClient{HTTP: &http.Client{Transport: adoptionInterruptedDownload{}}}
+	if err := sb.ExchangePass(labCtx, interrupted, bb, nil); err == nil {
+		t.Fatal("expected download failure after receipt")
+	}
+	decls, err := sb.GateDeclarations(labCtx, b.repo)
+	if err != nil || len(decls) != 0 {
+		t.Fatalf("interrupted pass partially activated requirements: %+v, %v", decls, err)
+	}
+	var boundary string
+	adoptions := 0
+	for _, ev := range labEvents(t, sb) {
+		if ev.Type != "gate.adopted" {
+			continue
+		}
+		var p struct {
+			Boundary string                  `json:"boundary"`
+			Seals    []struct{ Node string } `json:"seals"`
+		}
+		if err := json.Unmarshal(ev.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Boundary == "" || (boundary != "" && boundary != p.Boundary) || len(p.Seals) != 1 || p.Seals[0].Node != nodes[0].ID {
+			t.Fatalf("same-command adoption boundary changed: %s", ev.Payload)
+		}
+		boundary = p.Boundary
+		adoptions++
+	}
+	if adoptions != 2 {
+		t.Fatalf("durable adoptions before activation = %d, want 2", adoptions)
+	}
+	if _, err := writesurface.Finish(labCtx, sb, store.ActorHuman, b.repo, nodes[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	// Separate processes, not just goroutines sharing one Store's connection.
+	type result struct {
+		out []byte
+		err error
+	}
+	results := make(chan result, 2)
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		cmd := exec.Command(binary, "-test.run=^TestSharedStoreGateAdoptionInterruptedConcurrentProcesses$")
+		cmd.Dir = b.dir
+		cmd.Env = append(os.Environ(), "WIP_GATE_ADOPTION_TEST_DB="+b.db, "WIP_GATE_ADOPTION_TEST_REPO="+b.repo)
+		go func() {
+			out, err := cmd.CombinedOutput()
+			results <- result{out, err}
+		}()
+	}
+	completed := []result{<-results, <-results}
+	for _, r := range completed {
+		if r.err != nil {
+			t.Fatalf("overlapping sync process: %v: %s", r.err, r.out)
+		}
+	}
+	adoptionCompletion(t, sb, nodes[0].ID, true, "batch-one", "batch-two")
+	adoptionCompletion(t, sb, nodes[1].ID, false)
+	// A real association reset retires transport metadata, not gate knowledge.
+	before := len(labEvents(t, sb))
+	if _, err := sb.ForgetExchangeConnection(labCtx, "default", "gate-reset", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.FinishExchangeConnectionReset(labCtx, "default", "gate-reset"); err != nil {
+		t.Fatal(err)
+	}
+	status, err := sb.PairExchangeConnection(labCtx, b.repo, endpoint, "default", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exchangePass(t, sb, client, status.Binding)
+	labRebuild(t, sb)
+	adoptionCompletion(t, sb, nodes[0].ID, true, "batch-one", "batch-two")
+	adoptionCompletion(t, sb, nodes[1].ID, false)
+	if len(labEvents(t, sb)) != before {
+		t.Fatal("reset/replay created another adoption boundary")
+	}
 }

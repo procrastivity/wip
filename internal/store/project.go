@@ -83,6 +83,11 @@ func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion 
 		return declareGateProjection(ctx, tx, ev)
 	case TypeGateExemptionRepaired:
 		return repairGateExemptionProjection(ctx, tx, ev)
+	case TypeGateAdopted:
+		return applyGateAdoption(ctx, tx, ev, ev.ID)
+	case TypeGateSealObserved:
+		var p GateSealObserved
+		return decodeStrict(ev, &p) // Local evidence; eligibility is never refolded.
 
 	// ---- config ----------------------------------------------------------
 	case TypeConfigSet:
@@ -682,7 +687,7 @@ func declareGateProjection(ctx context.Context, tx *sql.Tx, ev Event) error {
 			return fmt.Errorf("store: project %s exemption for %s: %w", ev.Type, node, err)
 		}
 	}
-	return nil
+	return applyPriorGateAdoptions(ctx, tx, ev)
 }
 
 // repairGateExemptionProjection folds gate.exemption-repaired: one exemption a
