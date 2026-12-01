@@ -20,9 +20,9 @@ import (
 const (
 	// These sit above every shipped version, so `through(...)` never produces a
 	// register with two entries at one version. Bump them when a migration
-	// ships (v16, portable-work-snapshot, is what moved them last).
-	syntheticV3Version = 17
-	syntheticV4Version = 18
+	// ships (v17, advisory-ownership, is what moved them last).
+	syntheticV3Version = 18
+	syntheticV4Version = 19
 )
 
 // Tests for the migration framework (step-09): versioned, forward-only,

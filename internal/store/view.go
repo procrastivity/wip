@@ -1104,6 +1104,7 @@ type Dispatch struct {
 	Worktree    string
 	Run         string
 	Matter      string
+	Claim       string
 	Open        bool
 	OpenedAt    time.Time
 	CloseReason CloseReason
@@ -1122,7 +1123,9 @@ func (v View) OpenDispatch(ctx context.Context, worktree string) (Dispatch, bool
 	var openedAt string
 	var run, matter sql.NullString
 	var err error
-	if v.schemaVersion >= 2 {
+	if v.schemaVersion >= 17 {
+		err = v.q.QueryRowContext(ctx, `SELECT id,clone,worktree,run,matter,opened_at,last_event FROM dispatches WHERE worktree=? AND state='open' AND run IS NULL AND NOT EXISTS(SELECT 1 FROM dispatch_ownership o WHERE o.dispatch=dispatches.id)`, worktree).Scan(&d.ID, &d.Clone, &d.Worktree, &run, &matter, &openedAt, &d.LastEvent)
+	} else if v.schemaVersion >= 2 {
 		err = v.q.QueryRowContext(ctx, `SELECT id,clone,worktree,run,matter,opened_at,last_event FROM dispatches WHERE worktree=? AND state='open' AND run IS NULL`, worktree).Scan(&d.ID, &d.Clone, &d.Worktree, &run, &matter, &openedAt, &d.LastEvent)
 	} else {
 		err = v.q.QueryRowContext(ctx, `SELECT id,clone,worktree,opened_at,last_event FROM dispatches WHERE worktree=? AND state='open'`, worktree).Scan(&d.ID, &d.Clone, &d.Worktree, &openedAt, &d.LastEvent)
@@ -1161,6 +1164,16 @@ func (v View) Dispatch(ctx context.Context, id string) (Dispatch, error) {
 	}
 	d.Run, d.Matter = run.String, matter.String
 	d.Open = state == "open"
+	if v.schemaVersion >= 17 {
+		var m, c string
+		err := v.q.QueryRowContext(ctx, `SELECT matter,claim FROM dispatch_ownership WHERE dispatch=?`, id).Scan(&m, &c)
+		if err != nil && err != sql.ErrNoRows {
+			return Dispatch{}, err
+		}
+		if err == nil {
+			d.Matter, d.Claim = m, c
+		}
+	}
 	d.CloseReason = CloseReason(reason.String)
 	d.OpenedAt, err = time.Parse(timestampLayout, openedAt)
 	if err != nil {

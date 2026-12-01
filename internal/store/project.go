@@ -162,6 +162,8 @@ func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion 
 	// ---- cursor ----------------------------------------------------------
 	case TypeCursorMoved:
 		return moveCursor(ctx, tx, ev)
+	case TypeOwnershipRecorded, TypeAttentionReported, TypeLocationReported:
+		return projectCoordination(ctx, tx, ev)
 
 	// ---- batch and dispatch ---------------------------------------------
 	case TypeBatchCreated:
@@ -219,7 +221,7 @@ var projectionTables = append(append([]string{}, v1ProjectionTables...),
 	"run_matters", "roles", "tracker_references", "tracker_push_records",
 	// v13: config, gate declarations and gate exemptions stopped being the
 	// exception to "everything durable is a projection of the log".
-	"gate_exemptions", "gate_declarations", "config", "transfer_origins", "transfer_receipts", "transfer_snapshot_imports")
+	"gate_exemptions", "gate_declarations", "config", "transfer_origins", "transfer_receipts", "transfer_snapshot_imports", "dispatch_ownership", "ownership_facts", "attention_reports", "location_reports")
 
 // Rebuild throws the projection away and folds the whole log back over it.
 //
@@ -1960,8 +1962,24 @@ func openDispatch(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion int) 
 	if err := decodeStrict(ev, &p); err != nil {
 		return err
 	}
-	if (p.Run == "") != (p.Matter == "") {
+	interactive := schemaVersion >= 17 && p.Run == "" && p.Matter != "" && p.Claim != ""
+	if !interactive && (p.Run == "") != (p.Matter == "") {
 		return fmt.Errorf("store: %s requires both Run and Matter or neither", ev.Type)
+	}
+	if p.Claim != "" {
+		if err := validateLiveMatter(ctx, tx, ev.Type, p.Matter); err != nil {
+			return err
+		}
+		if err := validateExecutionContext(ctx, tx, ev, ev.Clone); err != nil {
+			return err
+		}
+		var valid bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ownership_facts WHERE repo=(SELECT repo FROM nodes WHERE id=?) AND id=? AND json_extract(payload,'$.matter')=? AND json_extract(payload,'$.claim')=1)`, p.Matter, p.Claim, p.Matter).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("dispatch has no matching ownership claim")
+		}
 	}
 	if p.Run != "" {
 		if err := validateRunContext(ctx, tx, ev, p.Run, true); err != nil {
@@ -1983,13 +2001,26 @@ func openDispatch(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion int) 
 			return fmt.Errorf("store: %s names a node that is not a Matter", ev.Type)
 		}
 	}
+	if schemaVersion >= 17 && p.Matter != "" {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM dispatches d LEFT JOIN dispatch_ownership o ON o.dispatch=d.id WHERE d.state='open' AND (d.matter=? OR o.matter=?)`, p.Matter, p.Matter).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			return fmt.Errorf("refusal.dispatch-contention: Matter %s already has an open Dispatch", p.Matter)
+		}
+	}
 
 	var err error
 	if schemaVersion >= 2 {
+		storedMatter := p.Matter
+		if interactive {
+			storedMatter = ""
+		}
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO dispatches (id, clone, worktree, run, matter, state, opened_at, birth_event, last_event)
 			 VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
-			ev.Subject, ev.Clone, ev.Worktree, nullable(p.Run), nullable(p.Matter), ev.OccurredAt.UTC().Format(timestampLayout), ev.ID, ev.ID)
+			ev.Subject, ev.Clone, ev.Worktree, nullable(p.Run), nullable(storedMatter), ev.OccurredAt.UTC().Format(timestampLayout), ev.ID, ev.ID)
 	} else {
 		if p.Run != "" {
 			return fmt.Errorf("store: P2 Dispatch requires schema v2")
@@ -2008,6 +2039,10 @@ func openDispatch(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion int) 
 			return fmt.Errorf("refusal.dispatch-contention: Matter %s already has an open Dispatch", p.Matter)
 		}
 		return fmt.Errorf("store: project %s: %w", ev.Type, err)
+	}
+	if p.Claim != "" {
+		_, err = tx.ExecContext(ctx, `INSERT INTO dispatch_ownership VALUES (?,?,?)`, ev.Subject, p.Matter, p.Claim)
+		return err
 	}
 	return nil
 }
@@ -2318,6 +2353,9 @@ func projectionTablesForTx(ctx context.Context, tx *sql.Tx, version int) []strin
 	// dispatches — so the rebuild remains valid even when foreign-key
 	// deferral is unavailable on a driver.
 	var out []string
+	if version >= 17 {
+		out = append(out, "dispatch_ownership", "ownership_facts", "attention_reports", "location_reports")
+	}
 	if version >= 16 {
 		out = append(out, "transfer_snapshot_imports")
 	}

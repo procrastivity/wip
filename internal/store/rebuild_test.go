@@ -300,6 +300,12 @@ func richHistory(h *harness) string {
 	}
 	h.commit(renderDraft(running))
 
+	if h.SchemaVersion() >= 17 {
+		if _, err := h.StartMatterDispatch(h.ctx, h.req(), running, "", nil); err != nil {
+			h.t.Fatalf("start advisory Matter dispatch: %v", err)
+		}
+	}
+
 	_ = replacement
 	return running
 }
@@ -417,6 +423,8 @@ func (h *harness) hasProjectionTable(table string) bool {
 	// schema probe into "table absent"; each case names the version that adds
 	// the projection table.
 	switch table {
+	case "ownership_facts", "dispatch_ownership", "attention_reports", "location_reports":
+		return h.SchemaVersion() >= 17
 	case "transfer_snapshot_imports":
 		return h.SchemaVersion() >= 16
 	case "transfer_origins", "transfer_receipts":

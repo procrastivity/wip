@@ -16,6 +16,10 @@ The Go implementation lives on `main`. The original bash implementation is
 preserved on `bash-final`; existing release tags are unchanged. This branch
 cutover does not activate the experimental `wipd` or migrate any WIP store.
 
+Explicit Matter dispatches support [advisory ownership](docs/advisory-ownership.md):
+offline claims, exact takeover/release, stable store locations and separate
+worktree attention. They do not enable a daemon or turn Cloud sync into a lock.
+
 ## Install
 
 Install the binary first, then optionally project it into an agent harness.

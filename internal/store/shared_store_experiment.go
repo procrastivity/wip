@@ -294,6 +294,15 @@ func experimentHistoricalParent(ctx context.Context, v View, repo, subject, befo
 // outcomes. Other settled conflicts still require their existing explicit
 // recheck; a later local edit must not silently approve a dependency cycle.
 func (s *Store) experimentRecoverableConflict(ctx context.Context, d ExperimentDecision, target string) (bool, error) {
+	if d.Reason == "unsupported family; original payload retained, no content overwritten" && experimentSourceCompatible(d.Source.Version) {
+		all := len(d.Source.Actions) > 0
+		for _, a := range d.Source.Actions {
+			all = all && coordinationType(a.Event.Type)
+		}
+		if all {
+			return true, nil
+		}
+	}
 	if d.Reason == "incompatible ancestor lifecycle" || d.Reason == "ancestor history diverged from its start" {
 		return true, nil
 	}
@@ -729,6 +738,28 @@ func (s *Store) experimentImport(ctx context.Context, source ExperimentSource, r
 	err = tx.QueryRowContext(ctx, `SELECT source, decision, target_repo FROM experiment_sources WHERE id=?`, key).Scan(&old, &decision, &target)
 	if err == nil {
 		if old != string(raw) || target != repo {
+			// Reset re-exports native commands under a fresh origin. Keep the
+			// canonical source immutable and the alternate receipt inspectable;
+			// this is not permission to change any command bytes or its author.
+			var prior ExperimentSource
+			if len(binding) != 0 && target == repo && json.Unmarshal([]byte(old), &prior) == nil {
+				prior.Host = source.Host
+				comparable, err := json.Marshal(prior)
+				if err != nil {
+					return ExperimentDecision{}, err
+				}
+				if string(comparable) == string(raw) {
+					result := ExperimentDecision{Source: source, Disposition: "conflict", Reason: "source re-exported under a different origin; original attribution retained"}
+					encoded, err := json.Marshal(result)
+					if err != nil {
+						return ExperimentDecision{}, err
+					}
+					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO experiment_collisions VALUES (?,?,?,?)`, group, string(raw), scope, string(encoded)); err != nil {
+						return ExperimentDecision{}, err
+					}
+					return result, tx.Commit()
+				}
+			}
 			return ExperimentDecision{}, fmt.Errorf("experiment: immutable source identity reused with different data")
 		}
 		var result ExperimentDecision
@@ -1022,6 +1053,9 @@ func experimentRecordAction(ctx context.Context, tx *sql.Tx, group, scope, event
 
 func experimentClassify(ctx context.Context, v View, a ExperimentAction, subjects map[string]bool, target string, s *Store) (string, string, string, bool, error) {
 	e := a.Event
+	if coordinationType(e.Type) {
+		return classifyCoordination(ctx, v, a)
+	}
 	conflict := func(reason string) (string, string, string, bool, error) { return "conflict", reason, "", false, nil }
 	pending := func(reason string) (string, string, string, bool, error) { return "pending", reason, "", false, nil }
 	// The step amendment family mutates an already-paired object like the

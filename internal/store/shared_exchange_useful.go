@@ -73,6 +73,7 @@ var experimentLifecycleEdges = map[string]experimentLifecycleEdge{
 // the export whitelist and the exchange status dependency scan all derive
 // from, so the three can never drift apart.
 var experimentPortableTypeNames = []string{
+	TypeOwnershipRecorded, TypeAttentionReported, TypeLocationReported,
 	TypeWorkSnapshot,
 	TypeMatterCreated, TypeStageCreated, TypeStepCreated, TypeStepInserted,
 	TypeStepReordered, TypeStepReplaced, TypeStepRemoved,

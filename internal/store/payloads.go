@@ -436,6 +436,7 @@ type BatchSweptPayload struct{}
 type DispatchOpened struct {
 	Run    string `json:"run,omitempty"`
 	Matter string `json:"matter,omitempty"`
+	Claim  string `json:"claim,omitempty"`
 }
 
 // DispatchClosed is the payload of dispatch.closed. Session discounts every

@@ -79,6 +79,9 @@ func TestLoop_SequentialPassFinishesTheRun(t *testing.T) {
 	if matter.Lifecycle != store.Done {
 		t.Errorf("matter = %s, want done", matter.Lifecycle)
 	}
+	if claims, err := f.Ownership(ctx, m); err != nil || len(claims) != 1 {
+		t.Fatalf("completion released advisory ownership: %+v %v", claims, err)
+	}
 	closedRun, _ := f.Run(ctx, run.ID)
 	if closedRun.Open || closedRun.CloseReason != store.CloseCompleted {
 		t.Errorf("run = %+v, want closed completed", closedRun)
@@ -218,6 +221,9 @@ func TestLoop_FailurePolicySkipVersusHalt(t *testing.T) {
 	a, _ := f.Node(ctx, mA)
 	if a.Lifecycle != store.InProgress {
 		t.Errorf("failed matter = %s, want in-progress", a.Lifecycle)
+	}
+	if claims, err := f.Ownership(ctx, mA); err != nil || len(claims) != 1 {
+		t.Fatalf("worker failure released advisory ownership: %+v %v", claims, err)
 	}
 
 	// The same shape under halt: nothing after the failure.
@@ -397,6 +403,33 @@ func TestLoop_ResearcherPlansAnUnplannedMember(t *testing.T) {
 	}
 }
 
+func TestLoop_PlanningFailureRetainsAdvisoryOwnership(t *testing.T) {
+	f := newFixture(t)
+	m := f.matter("planning-failure", "Planning failure")
+	batch := f.namedBatch("plan-failure", m)
+	run := f.startRun(batch, "run-01", m)
+	f.bracket()
+	_, err := Orchestrate(ctx, f.Store, store.ActorHuman, f.env(), run.ID, 1, Policy{}, Hooks{
+		Work: func(context.Context, store.Node) error { t.Fatal("work ran after failed planning"); return nil },
+		Plan: func(context.Context, store.Node) ([]StepSpec, error) { return nil, errors.New("planning failed") },
+	})
+	if err == nil || !strings.Contains(err.Error(), "planning failed") {
+		t.Fatalf("planning error: %v", err)
+	}
+	claims, err := f.Ownership(ctx, m)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("planning failure lost ownership: %+v %v", claims, err)
+	}
+	view, err := f.MatterCoordination(ctx, m)
+	if err != nil || len(view.History) != 1 {
+		t.Fatalf("planning failure history: %+v %v", view, err)
+	}
+	n, _ := f.Node(ctx, m)
+	if n.Lifecycle != store.Planned {
+		t.Fatal("failed planning changed lifecycle")
+	}
+}
+
 func TestLoop_BlockedMemberSkipsAtSettle(t *testing.T) {
 	f := newFixture(t)
 	outside := f.matter("outside", "Not in the batch")
@@ -417,6 +450,9 @@ func TestLoop_BlockedMemberSkipsAtSettle(t *testing.T) {
 	}
 	if len(w.order) != 1 || w.order[0] != free {
 		t.Errorf("worked = %v, want just the free member", w.order)
+	}
+	if claims, err := f.Ownership(ctx, m); err != nil || len(claims) != 0 {
+		t.Fatalf("blocked member acquired ownership: %+v %v", claims, err)
 	}
 }
 

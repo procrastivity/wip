@@ -270,10 +270,11 @@ type contentJSON struct {
 }
 
 type repoJSON struct {
-	ID      string      `json:"id"`
-	Header  string      `json:"header"`
-	Clones  []cloneJSON `json:"clones"`
-	Content contentJSON `json:"content"`
+	ID           string                 `json:"id"`
+	Header       string                 `json:"header"`
+	Clones       []cloneJSON            `json:"clones"`
+	Content      contentJSON            `json:"content"`
+	Coordination store.RepoCoordination `json:"coordination"`
 }
 
 func toNodeJSON(n store.Node, address string, cursorNode string) nodeJSON {
@@ -346,6 +347,10 @@ func toRepoJSON(ctx context.Context, v store.View, rs tiers.RepoStatus, content 
 		return repoJSON{}, err
 	}
 	out.Content = cj
+	out.Coordination, err = v.Coordination(ctx, rs.Repo.ID)
+	if err != nil {
+		return repoJSON{}, err
+	}
 	return out, nil
 }
 
@@ -417,6 +422,9 @@ func renderDigest(ctx context.Context, streams *iostreams.Streams, v store.View,
 
 func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, cursorNode string, backlogCount int) error {
 	if _, err := fmt.Fprintln(streams.Out, tiers.RepoHeader(rs.Repo)); err != nil {
+		return err
+	}
+	if err := renderCoordination(ctx, streams, v, rs.Repo.ID, cursorNode); err != nil {
 		return err
 	}
 
@@ -557,6 +565,9 @@ func renderRepoFull(ctx context.Context, streams *iostreams.Streams, v store.Vie
 	if _, err := fmt.Fprintln(streams.Out, tiers.RepoHeader(rs.Repo)); err != nil {
 		return err
 	}
+	if err := renderCoordination(ctx, streams, v, rs.Repo.ID, cursorNode); err != nil {
+		return err
+	}
 
 	sections := []struct {
 		title string
@@ -646,6 +657,9 @@ func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, 
 
 func renderRepo(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, cursorNode string) error {
 	if _, err := fmt.Fprintln(streams.Out, tiers.RepoHeader(rs.Repo)); err != nil {
+		return err
+	}
+	if err := renderCoordination(ctx, streams, v, rs.Repo.ID, cursorNode); err != nil {
 		return err
 	}
 	for _, cl := range rs.Clones {

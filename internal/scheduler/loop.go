@@ -322,21 +322,14 @@ func (p *pass) engageOne(ctx context.Context, node store.Node) (bool, error) {
 // Dispatch elsewhere is contention, handled per policy; "" with nil error
 // means the Matter was skipped (or the pass halted).
 func (p *pass) openClaim(ctx context.Context, matter store.Node) (string, error) {
-	var id string
-	_, err := p.s.Commit(ctx, p.req(store.RoleOrchestrator.Actor()), func(_ context.Context, tx *store.Tx) ([]store.Draft, error) {
-		id = tx.NewID()
-		return []store.Draft{{
-			Type: store.TypeDispatchOpened, Subject: id,
-			Payload: store.DispatchOpened{Run: p.run.ID, Matter: matter.ID},
-		}}, nil
-	})
+	d, err := p.s.StartMatterDispatch(ctx, p.req(store.RoleOrchestrator.Actor()), matter.ID, p.run.ID, nil)
 	if err != nil {
-		if strings.Contains(err.Error(), "refusal.dispatch-contention") {
+		if strings.Contains(err.Error(), "refusal.dispatch-contention") || strings.Contains(err.Error(), "refusal.ownership-") {
 			return "", p.skip(ctx, matter, store.RunSkipContention, p.policy.Contention)
 		}
 		return "", err
 	}
-	return id, nil
+	return d.ID, nil
 }
 
 func (p *pass) closeClaim(ctx context.Context, matterID string) error {

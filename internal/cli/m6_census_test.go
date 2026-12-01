@@ -530,11 +530,11 @@ func checkCensusCLIModes(t *testing.T, rows []map[string]string, operations map[
 			t.Errorf("manifest is missing explicit exchange path %q", path)
 		}
 	}
-	if len(verbs) != 91 {
-		t.Errorf("current manifest has %d runnable paths, want census baseline 91", len(verbs))
+	if len(verbs) != 96 {
+		t.Errorf("current manifest has %d runnable paths, want census baseline 96", len(verbs))
 	}
-	if len(rows) != 107 {
-		t.Errorf("CLI mode table has %d rows, want census baseline 107", len(rows))
+	if len(rows) != 112 {
+		t.Errorf("CLI mode table has %d rows, want census baseline 112", len(rows))
 	}
 	for _, problem := range m6PinnedCLIModeErrors(rows) {
 		t.Errorf("CLI mode expectations: %s", problem)
@@ -556,7 +556,7 @@ func checkCensusCLIModes(t *testing.T, rows []map[string]string, operations map[
 		if !ok {
 			t.Errorf("CLI mode row %q / %q is absent from current manifest", path, mode)
 		}
-		if !oneOf(row["disposition"], "operation", "cli-local", "offline-transfer") {
+		if !oneOf(row["disposition"], "operation", "cli-local", "offline-transfer", "advisory-ownership") {
 			t.Errorf("%q / %q has invalid disposition %q", path, mode, row["disposition"])
 		}
 		if strings.TrimSpace(row["current_owner"]) == "" || strings.TrimSpace(row["current_behavior"]) == "" ||
@@ -571,6 +571,10 @@ func checkCensusCLIModes(t *testing.T, rows []map[string]string, operations map[
 			t.Errorf("CLI mode %q / %q repeats an operation identity: %q", path, mode, row["operation_ids"])
 		}
 		switch row["disposition"] {
+		case "advisory-ownership":
+			if !strings.HasPrefix(path, "plumbing dispatch ") || len(ids) != 0 || row["owner_step"] != "-" {
+				t.Errorf("invalid advisory ownership mode %q", path)
+			}
 		case "offline-transfer":
 			// Explicit file workflows have no authority operation or M6 step.
 			// Import's native commit remains covered by the non-CLI census.
@@ -666,7 +670,7 @@ func checkCensusOwners(t *testing.T, root string, rows []map[string]string, oper
 		if hasDuplicate(censusList(row["operation_ids"])) {
 			t.Errorf("non-CLI owner %q repeats an operation identity: %q", id, row["operation_ids"])
 		}
-		if row["kind"] != "store-commit" && row["kind"] != "store-commit-offline-transfer" {
+		if row["kind"] != "store-commit" && row["kind"] != "store-commit-offline-transfer" && row["kind"] != "store-commit-advisory-ownership" {
 			continue
 		}
 		commitCount++
@@ -675,7 +679,11 @@ func checkCensusOwners(t *testing.T, root string, rows []map[string]string, oper
 		if err != nil || line < 1 || id != row["source"]+":"+row["line"] {
 			t.Errorf("Store.Commit owner %q must identify an exact source:line", id)
 		}
-		if row["kind"] == "store-commit-offline-transfer" {
+		if row["kind"] == "store-commit-advisory-ownership" {
+			if row["source"] != "internal/store/ownership.go" || row["operation_ids"] != "none" || row["owner_step"] != "-" {
+				t.Errorf("invalid advisory ownership owner %q", id)
+			}
+		} else if row["kind"] == "store-commit-offline-transfer" {
 			if row["source"] != "internal/store/transfer.go" || row["operation_ids"] != "none" || row["owner_step"] != "-" {
 				t.Errorf("invalid standalone offline Store.Commit owner %q", id)
 			}
@@ -686,8 +694,8 @@ func checkCensusOwners(t *testing.T, root string, rows []map[string]string, oper
 			t.Errorf("Store.Commit owner %q source does not exist: %v", id, err)
 		}
 	}
-	if commitCount != 59 {
-		t.Errorf("owner table has %d Store.Commit rows, want baseline 59", commitCount)
+	if commitCount != 62 {
+		t.Errorf("owner table has %d Store.Commit rows, want baseline 62", commitCount)
 	}
 	for _, kind := range []string{
 		"store-open", "migration", "blob-store", "blob-retention", "filesystem", "advisory-lock",
@@ -721,8 +729,8 @@ func checkCensusOwners(t *testing.T, root string, rows []map[string]string, oper
 	}
 
 	actualSites := productionDomainCommitSites(t, root)
-	if len(actualSites) != 59 {
-		t.Errorf("production Store.Commit AST scan found %d sites, want baseline 59", len(actualSites))
+	if len(actualSites) != 62 {
+		t.Errorf("production Store.Commit AST scan found %d sites, want baseline 62", len(actualSites))
 	}
 	for site := range actualSites {
 		if !commitRows[site] {

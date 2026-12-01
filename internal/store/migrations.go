@@ -61,6 +61,7 @@ var register = []migration{
 	{version: 14, name: "tracker-adhoc", stmts: v14Statements()},
 	{version: 15, name: "offline-transfer", stmts: v15Statements()},
 	{version: 16, name: "portable-work-snapshot", stmts: v16Statements()},
+	{version: 17, name: "advisory-ownership", stmts: v17Statements(), dataMigrate: initializeLocation},
 }
 
 // latestVersion is the highest migration this binary carries.
@@ -198,6 +199,16 @@ func applyMigration(ctx context.Context, db *sql.DB, m migration, clock func() t
 		return fmt.Errorf("store: begin migration v%d: %w", m.version, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Another opener may have migrated after the initial version read. The
+	// immediate writer transaction makes this check and the DDL one decision.
+	var applied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=?)`, m.version).Scan(&applied); err != nil {
+		return err
+	}
+	if applied {
+		return nil
+	}
 
 	if m.preflight != nil {
 		if err := m.preflight(ctx, tx); err != nil {

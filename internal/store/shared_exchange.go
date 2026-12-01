@@ -410,6 +410,11 @@ func (s *Store) exchangeExport(ctx context.Context, b ExchangeBinding, group str
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO exchange_exports VALUES(?,?,?)`, b.LocalRepo, group, string(encoded)); err != nil {
 			return ExchangeChange{}, err
 		}
+		if s.version >= 17 {
+			if err := retainOwnershipAttribution(ctx, tx, b, source, b.Account); err != nil {
+				return ExchangeChange{}, err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return ExchangeChange{}, err
 		}
@@ -815,7 +820,8 @@ func (s *Store) ApplyExchangeInbox(ctx context.Context, b ExchangeBinding) error
 		if err := json.Unmarshal([]byte(row.change.Source), &source); err != nil {
 			return err
 		}
-		if _, err := s.experimentImport(ctx, source, b.LocalRepo, b); err != nil {
+		decision, err := s.experimentImport(ctx, source, b.LocalRepo, b)
+		if err != nil {
 			return err
 		}
 		tx, err := s.db.BeginTx(ctx, nil)
@@ -823,6 +829,11 @@ func (s *Store) ApplyExchangeInbox(ctx context.Context, b ExchangeBinding) error
 			return err
 		}
 		if err = checkExchangeBinding(ctx, tx, b); err == nil {
+			if s.version >= 17 && row.change.UploaderID > 0 && decision.Disposition == "integrated" {
+				err = retainOwnershipAttribution(ctx, tx, b, source, fmt.Sprint(row.change.UploaderID))
+			}
+		}
+		if err == nil {
 			_, err = tx.ExecContext(ctx, `UPDATE exchange_inbox SET applied=1 WHERE repo=? AND sequence=?`, b.LocalRepo, row.seq)
 		}
 		if err == nil {
@@ -855,6 +866,9 @@ func (s *Store) ApplyExchangeInbox(ctx context.Context, b ExchangeBinding) error
 				return err
 			}
 		}
+	}
+	if s.version >= 17 {
+		return s.recoverOwnershipAttribution(ctx, b)
 	}
 	return nil
 }

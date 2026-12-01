@@ -485,6 +485,15 @@ func (s *Store) Commit(ctx context.Context, req Request, decide func(context.Con
 		}
 		events[i] = ev
 	}
+	if s.version >= 17 {
+		for _, ev := range events {
+			if ev.Type == TypeCursorMoved {
+				if err := s.appendAttention(ctx, tx, ev); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("store: commit: %w", err)
