@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"syscall"
+
+	"github.com/procrastivity/wip/internal/wiperr"
 )
 
 var connectionName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
@@ -162,7 +164,7 @@ func loadConnection(name, server string) (credentials, error) {
 	}
 	c, ok := r.Connections[name]
 	if !ok || !c.available() {
-		return c, fmt.Errorf("sync: login required for connection %q", name)
+		return c, wiperr.New("refusal.credentials", fmt.Sprintf("sync: login required for connection %q", name))
 	}
 	if server != "" {
 		origin, err := serverURL(server)

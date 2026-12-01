@@ -215,6 +215,9 @@ func TestSyncNamedCredentialConcurrency(t *testing.T) {
 	if after := read(); after["work"].Token != "" || after["work"].Account != "22" || !reflect.DeepEqual(after["personal"], initial["personal"]) {
 		t.Fatal("logout crossed connection boundary")
 	}
+	if r := runInDir(t, dir, env, "--json", "plumbing", "sync", "repos", "--connection", "work"); r.exitCode == 0 || !strings.Contains(r.stderr, `"code":"refusal.credentials"`) || !strings.Contains(r.stderr, "login required") {
+		t.Fatal("logged-out credentials did not report an actionable refusal", r)
+	}
 	if r := login("work", "one@example.test"); r.exitCode != 1 || !strings.Contains(r.stderr, "account is immutable") {
 		t.Fatal(r)
 	}
@@ -396,8 +399,8 @@ func TestSyncAmpNamedLifecycle(t *testing.T) {
 	if string(beforeCalls) != string(afterCalls) {
 		t.Fatal("offline operation or logout invoked Amp")
 	}
-	if r := command("repos", "--connection", "orb"); r.exitCode == 0 || !strings.Contains(r.stderr, "login required") {
-		t.Fatal("logout renewed", r)
+	if r := command("repos", "--connection", "orb"); r.exitCode == 0 || !strings.Contains(r.stderr, `"code":"refusal.credentials"`) || !strings.Contains(r.stderr, "login required") {
+		t.Fatal("Amp logout did not report an actionable refusal", r)
 	}
 	env = append(env, "AMP_TEST_FAIL=0")
 	account.Store(22)
