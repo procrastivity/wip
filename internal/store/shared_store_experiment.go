@@ -303,7 +303,8 @@ func (s *Store) experimentRecoverableConflict(ctx context.Context, d ExperimentD
 			return true, nil
 		}
 	}
-	if d.Reason == "incompatible ancestor lifecycle" || d.Reason == "ancestor history diverged from its start" {
+	if d.Reason == "incompatible ancestor lifecycle" || d.Reason == "ancestor history diverged from its start" ||
+		d.Reason == "ancestor history differs from source observation" {
 		return true, nil
 	}
 	if !experimentSourceCompatible(d.Source.Version) {
@@ -948,7 +949,7 @@ func (s *Store) experimentEvaluate(ctx context.Context, tx *sql.Tx, group string
 		} else if target != "" && experimentPortableMember(a.Event.Type) {
 			disposition, reason, effect, need, err = experimentClassifyPortable(ctx, v, a, s)
 		} else {
-			disposition, reason, effect, need, err = experimentClassify(ctx, v, a, subjects, target, s)
+			disposition, reason, effect, need, err = experimentClassify(ctx, v, a, subjects, target, s, source)
 		}
 		if err != nil {
 			return ExperimentDecision{}, err
@@ -1051,7 +1052,7 @@ func experimentRecordAction(ctx context.Context, tx *sql.Tx, group, scope, event
 	return err
 }
 
-func experimentClassify(ctx context.Context, v View, a ExperimentAction, subjects map[string]bool, target string, s *Store) (string, string, string, bool, error) {
+func experimentClassify(ctx context.Context, v View, a ExperimentAction, subjects map[string]bool, target string, s *Store, source ExperimentSource) (string, string, string, bool, error) {
 	e := a.Event
 	if coordinationType(e.Type) {
 		return classifyCoordination(ctx, v, a)
@@ -1178,7 +1179,13 @@ func experimentClassify(ctx context.Context, v View, a ExperimentAction, subject
 						}
 						return pending("unknown ancestor correspondence")
 					}
-					return conflict("ancestor history differs from source observation")
+					progress, err := experimentLaterAncestorProgress(ctx, v, history, mapped, a.Event, source, target)
+					if err != nil {
+						return "", "", "", false, err
+					}
+					if !progress {
+						return conflict("ancestor history differs from source observation")
+					}
 				}
 			}
 			parent = ancestor.Parent
@@ -1223,6 +1230,75 @@ func experimentClassify(ctx context.Context, v View, a ExperimentAction, subject
 		return conflict("lifecycle or subject history diverged; never reopen or infer from current " + string(n.Lifecycle))
 	}
 	return "integrated", "", "", true, nil
+}
+
+// A delayed child may observe an older ancestor tail when that same source
+// has already delivered its later lifecycle commands. Prove the whole suffix
+// through retained originals and mapped predecessors; a local edit, another
+// origin, or history already preceding the child is not this exception.
+// IDs are compared only within one source's monotonic command stream, never
+// between hosts or against receiver-generated effect IDs.
+func experimentLaterAncestorProgress(ctx context.Context, v View, history []Event, observed string, child Event, source ExperimentSource, target string) (bool, error) {
+	previous := ""
+	for _, event := range history {
+		if event.ID == observed {
+			previous = observed
+			continue
+		}
+		if previous == "" || !experimentPortableType(event.Type) {
+			continue
+		}
+		if _, lifecycle := experimentLifecycleEdges[event.Type]; !lifecycle {
+			return false, nil
+		}
+		rows, err := v.q.QueryContext(ctx, `SELECT a.id, s.id, s.source FROM experiment_actions a
+		 JOIN experiment_sources s ON s.id=a.source_group
+		 WHERE a.effect=? AND s.target_repo=? AND json_extract(s.source,'$.Host')=?`, event.ID, target, source.Host)
+		if err != nil {
+			return false, err
+		}
+		linked := false
+		for rows.Next() {
+			var key, group, raw string
+			if err := rows.Scan(&key, &group, &raw); err != nil {
+				_ = rows.Close()
+				return false, err
+			}
+			var later ExperimentSource
+			if err := json.Unmarshal([]byte(raw), &later); err != nil {
+				_ = rows.Close()
+				return false, err
+			}
+			expected, err := experimentSourceKey(ctx, v.q, target, later.Actions[0].Event.ID)
+			if err != nil {
+				_ = rows.Close()
+				return false, err
+			}
+			if group != expected {
+				continue // Never borrow a retired association's correspondence.
+			}
+			for _, action := range later.Actions {
+				if !experimentSourceCompatible(later.Version) || action.Event.ID != experimentOriginalID(key) ||
+					action.Event.Subject != event.Subject || action.Event.Repo != source.Actions[0].Event.Repo ||
+					action.Event.Correlation <= child.Correlation {
+					continue
+				}
+				baseline, err := experimentMappedEvidence(ctx, v, action.Baseline, target)
+				if err != nil {
+					_ = rows.Close()
+					return false, err
+				}
+				linked = linked || baseline == previous
+			}
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil || !linked {
+			return false, err
+		}
+		previous = event.ID
+	}
+	return previous != "" && previous != observed, nil
 }
 
 func experimentMappedEvidence(ctx context.Context, v View, id, target string) (string, error) {

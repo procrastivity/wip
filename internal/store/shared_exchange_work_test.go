@@ -957,3 +957,93 @@ func TestSharedStoreStartUnderNonPlannedAncestors(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedStoreStartBeforeLaterAncestorProgress(t *testing.T) {
+	for _, scenario := range []string{"in-order", "late-child", "both-ancestors", "retained-conflict", "local-edit", "local-lifecycle", "other-origin", "stale-observation", "wrong-subject"} {
+		t.Run(scenario, func(t *testing.T) {
+			p := newLabPair(t)
+			binding := exchangeBind(t, p.fluke, p, "http://127.0.0.1:1/api/organizations/fixture/repos/fixture")
+			stage := labStageID(t, p.hybrid, p.repo)
+			ancestorStart := labStart(t, p, p.hybrid, "Hybrid", "shared/stage")
+			labImportBound(t, p.fluke, ancestorStart, p.repo, "integrated")
+			if scenario != "both-ancestors" {
+				labLifecycle(t, p, p.hybrid, p.fluke, "Hybrid", stage, store.TypeStageFinished, "integrated", labVerbFinish(p.hybrid, p.repo, "shared/stage"))
+			}
+			if scenario == "stale-observation" {
+				labLifecycle(t, p, p.hybrid, p.fluke, "Hybrid", p.matter, store.TypeMatterPaused, "integrated", labVerbPause(p.hybrid, p.repo, "shared"))
+				labLifecycle(t, p, p.hybrid, p.fluke, "Hybrid", p.matter, store.TypeMatterResumed, "integrated", labVerbResume(p.hybrid, p.repo, "shared"))
+			}
+			start := labStart(t, p, p.hybrid, "Hybrid", "shared/step-01")
+			finish := labExportAfter(t, p.hybrid, "Hybrid", p.step1, store.TypeStepFinished, labVerbFinish(p.hybrid, p.repo, "shared/step-01"))
+			if scenario == "both-ancestors" {
+				labLifecycle(t, p, p.hybrid, p.fluke, "Hybrid", stage, store.TypeStageFinished, "integrated", labVerbFinish(p.hybrid, p.repo, "shared/stage"))
+			}
+			// The same source advances through multiple ancestor transitions
+			// after the child command, before those child groups reach fluke.
+			pause := labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeMatterPaused, labVerbPause(p.hybrid, p.repo, "shared"))
+			resume := labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeMatterResumed, labVerbResume(p.hybrid, p.repo, "shared"))
+			parentFinish := labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeMatterFinished, labVerbFinish(p.hybrid, p.repo, "shared"))
+			if scenario == "in-order" {
+				labImportBound(t, p.fluke, start, p.repo, "integrated")
+				labImportBound(t, p.fluke, finish, p.repo, "integrated")
+			}
+			if scenario == "other-origin" {
+				pause.Host, resume.Host, parentFinish.Host = "Other", "Other", "Other"
+			}
+			if scenario == "local-lifecycle" {
+				if err := labVerbFinish(p.fluke, p.repo, "shared")(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				for _, source := range []store.ExperimentSource{pause, resume, parentFinish} {
+					labImportBound(t, p.fluke, source, p.repo, "integrated")
+				}
+			}
+			if scenario == "local-edit" {
+				if _, err := writesurface.AppendFinding(labCtx, p.fluke, store.ActorHuman, p.repo, "shared", []byte("independent receiver evidence")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "stale-observation" {
+				// A real same-origin ancestor event is not enough: the source
+				// already knew the pause/resume before starting this child.
+				start.Actions[0].Ancestors[1].Event = ancestorStart.Actions[0].Event.ID
+			}
+			if scenario == "wrong-subject" {
+				start.Actions[0].Ancestors[1].Event = start.Actions[0].Baseline
+			}
+			want, lifecycle := "integrated", store.Done
+			if scenario == "local-edit" || scenario == "local-lifecycle" || scenario == "other-origin" || scenario == "stale-observation" || scenario == "wrong-subject" {
+				want, lifecycle = "conflict", store.Planned
+			}
+			if scenario == "retained-conflict" {
+				labRetainLegacyDecision(t, p.fluke, p.repo, store.ExperimentDecision{Source: start, Disposition: "conflict", Reason: "ancestor history differs from source observation"})
+				labRetainLegacyDecision(t, p.fluke, p.repo, store.ExperimentDecision{Source: finish, Disposition: "pending", Reason: "missing baseline evidence"})
+			}
+			if scenario != "in-order" && scenario != "retained-conflict" {
+				labImportBound(t, p.fluke, start, p.repo, want)
+				finishWant := "integrated"
+				if want == "conflict" {
+					finishWant = "pending"
+				}
+				labImportBound(t, p.fluke, finish, p.repo, finishWant)
+			}
+			for range 2 {
+				if err := p.fluke.ApplyExchangeInbox(labCtx, binding); err != nil {
+					t.Fatal(err)
+				}
+				labState(t, p.fluke, p.step1, lifecycle)
+			}
+			followRecheck(t, p.fluke, start, want)
+			labState(t, p.fluke, p.step1, lifecycle)
+			labState(t, p.fluke, p.matter, store.Done)
+			before := labEvents(t, p.fluke)
+			labImportBound(t, p.fluke, start, p.repo, want)
+			if !reflect.DeepEqual(before, labEvents(t, p.fluke)) {
+				t.Fatal("redelivery duplicated effects")
+			}
+			labRebuild(t, p.fluke)
+			labState(t, p.fluke, p.step1, lifecycle)
+		})
+	}
+}

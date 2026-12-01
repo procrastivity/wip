@@ -76,9 +76,14 @@ integrated groups always reuse their mappings, even after later local work.
 
 A child-only start can remain pending until a separate supported ancestor start
 arrives. Source ancestor references resolve through retained source-to-local
-mappings, not clocks or current InProgress alone. An ancestor's pause/resume or
-terminal history remains incompatible. Missing correspondence stays pending;
-unsupported content and policy conflicts cannot be forced through.
+mappings, not clocks or current InProgress alone. A delayed child also admits
+later ancestor lifecycle commands from the same source when every intervening
+portable event has a retained original linked to the preceding mapped event,
+and those source commands follow the child's command in that source's monotonic
+ID stream. This does not compare clocks or IDs across hosts. Receiver-local
+edits, another origin's progress, and observations already stale when the child
+was written remain conflicts. Missing correspondence stays pending; unsupported
+content and policy conflicts cannot be forced through.
 
 `ExperimentDecisionHistory` records changed outcomes or relevant evidence only:
 the prior disposition, complete new decision/reason, native subject-event and
@@ -266,7 +271,10 @@ a process failing before the inbox mark safely retries the saved decision. Once
 the incoming batch is classified, pending groups and recoverable historical
 conflicts get one normal recheck, not an unbounded scheduler. Recovery includes
 exact native originals verified against recorded export-host provenance, and
-the obsolete ancestor-admission conflicts. Native matching also verifies the
+ancestor-admission conflicts, including older child starts rejected after the
+same source's later ancestor lifecycle progress arrived first. Rechecking uses
+the same historical chain proof as first admission; it never force-applies a
+held start or finish. Native matching also verifies the
 action's historical parent, predecessor and ancestor observations using retained
 captures or immutable history. Equivalent original aliases remain valid; raw
 integration effects cannot replace original references. Current lifecycle and
