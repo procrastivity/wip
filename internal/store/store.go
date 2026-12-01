@@ -10,7 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	_ "modernc.org/sqlite" // pure-Go SQLite driver, registered as "sqlite"
+	"modernc.org/sqlite" // pure-Go SQLite driver, registered as "sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // timestampLayout is how the store writes every timestamp: RFC3339 UTC to the
@@ -233,9 +234,21 @@ func openAt(path string, reg []migration, target int, clock func() time.Time) (*
 	db.SetMaxOpenConns(1)
 
 	ctx := context.Background()
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("store: connect %s: %w", path, err)
+	// Concurrent WAL initialization can return BUSY without waiting for the
+	// busy handler. Bound connection retries using the same five-second window;
+	// never replay migrations or user commands, or retry non-contention errors.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := db.PingContext(ctx)
+		if err == nil {
+			break
+		}
+		var busy *sqlite.Error
+		if !errors.As(err, &busy) || busy.Code() != sqlite3.SQLITE_BUSY || !time.Now().Before(deadline) {
+			_ = db.Close()
+			return nil, fmt.Errorf("store: connect %s: %w", path, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	version, err := migrate(ctx, db, path, reg, target, clock)
 	if err != nil {
