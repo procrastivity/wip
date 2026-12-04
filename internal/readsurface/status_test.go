@@ -177,3 +177,23 @@ func TestContent_SealedStageInOpenMatterNeverHiddenByRecency(t *testing.T) {
 		t.Errorf("HiddenSealedMatters = %d, want 0 — only sealed Matters are hidden", c.HiddenSealedMatters)
 	}
 }
+
+func TestContent_BlockedMatterHidesSubtreeFromReadyAndListsItOnce(t *testing.T) {
+	f := newFixture(t)
+	blocker := f.matter("blocker", "The blocker")
+	matter := f.matter("held", "Blocked at Matter scale")
+	stage := f.stage(matter, "stage", "A Stage inside it")
+	step := f.step(stage, "step-01", "A Step inside that")
+	f.depend(matter, blocker)
+
+	c, err := Content(ctx, f.View, f.Repo, ContentOptions{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameNodeIDs(c.Ready, blocker) {
+		t.Errorf("ready = %+v, want only the unrelated blocker; %s and %s must not be next-to-start", c.Ready, stage, step)
+	}
+	if len(c.Blocked) != 1 || c.Blocked[0].Node.ID != matter || !sameNodeIDs(c.Blocked[0].Blockers, blocker) {
+		t.Errorf("blocked = %+v, want one row at the blocked Matter boundary", c.Blocked)
+	}
+}

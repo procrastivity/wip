@@ -164,6 +164,23 @@ func TestWaitingOmitsSatisfiedDependencies(t *testing.T) {
 	}
 }
 
+func TestWaitingGroupsInheritedMatterBlockAtTheMatterBoundary(t *testing.T) {
+	f := newFixture(t)
+	blocker := f.matter("external", "External blocker")
+	target := f.matter("target", "Blocked at Matter scale")
+	stage := f.stage(target, "stage", "Inherited block")
+	step := f.step(stage, "step-01", "Also inherited")
+	f.depend(target, blocker)
+
+	waiting := waitingForFixture(t, f)
+	if len(waiting) != 1 || waiting[0].Matter.ID != target {
+		t.Fatalf("waiting = %+v, want one target Matter group", waiting)
+	}
+	if got := waiting[0].Dependencies; len(got) != 1 || got[0].Blocker.ID != blocker || !sameNodeIDs(got[0].Held, target) {
+		t.Fatalf("dependencies = %+v, want only the Matter boundary held; %s and %s inherit its wait", got, stage, step)
+	}
+}
+
 func waitingForFixture(t *testing.T, f *fixture) []WaitingMatter {
 	t.Helper()
 	inProgress, err := f.InProgress(ctx)

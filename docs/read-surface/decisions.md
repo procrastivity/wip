@@ -70,6 +70,17 @@ test under `wip status`/`wip next` against a real seeded tree confirms this
 literal reading produces sensible output — individual ready Steps appear
 alongside ready Matters, not just the coarsest grain.
 
+**Amendment, 2026-12-03 — “unblocked” includes the ancestor chain.** The
+original implementation evaluated only a node's own edges, so a Step inside a
+blocked Matter or Stage could be offered as ready merely because it had no
+edge of its own. That made the read frontier disagree with the scheduler's
+existing dispatch rule and flooded `next`/`status` with work that could not
+start. `Frontier` now treats a node as blocked when its own edge set or any
+ancestor's edge set is unmet, while remaining depth-unrestricted in the sense
+above: a Matter, Stage, or Step at any depth is ready when its whole chain is
+clear. User-facing blocked rows collapse to the shallowest Planned blocked
+boundary, so one blocked subtree reads as one wait rather than many.
+
 ## Addressing convention (invented here, no Brief owned it)
 
 Neither Brief fixes how a node renders as a display locator for `status`'s

@@ -287,7 +287,7 @@ func TestOnlyDoneSatisfies(t *testing.T) {
 }
 
 // A blocked Matter bars its interior from dispatch: the same predicate at
-// every scale (G3), where the read surface deliberately differs.
+// every scale (G3), now matched by the read surface.
 func TestBlockedAncestorBarsInterior(t *testing.T) {
 	f := newFixture(t)
 	other := f.matter("elsewhere", "The blocker")

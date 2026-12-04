@@ -670,3 +670,65 @@ func TestFrontier_CreationOrder(t *testing.T) {
 		t.Errorf("ready = %+v, want [a b c] in creation order", ready)
 	}
 }
+
+func TestFrontier_BlockedMatterHidesWholeSubtree(t *testing.T) {
+	f := newFixture(t)
+	blocker := f.matter("blocker", "The blocker")
+	matter := f.matter("held", "Blocked at Matter scale")
+	stage := f.stage(matter, "stage", "A Stage inside it")
+	step := f.step(stage, "step-01", "A Step inside that")
+	f.depend(matter, blocker)
+
+	ready, blocked, err := Frontier(ctx, f.View)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameNodeIDs(ready, blocker) {
+		t.Errorf("ready = %+v, want only the unrelated blocker Matter; %s and %s must inherit the Matter's block", ready, stage, step)
+	}
+	if len(blocked) != 1 || blocked[0].Node.ID != matter || !sameNodeIDs(blocked[0].Blockers, blocker) {
+		t.Errorf("blocked = %+v, want the whole subtree represented once by its blocked Matter", blocked)
+	}
+}
+
+func TestFrontier_BlockedStageHidesStepsButNotIndependentSiblings(t *testing.T) {
+	f := newFixture(t)
+	matter := f.matter("matter", "A sequenced Matter")
+	first := f.stage(matter, "first", "First Stage")
+	second := f.stage(matter, "second", "Second Stage")
+	step := f.step(second, "step-01", "Step in the blocked Stage")
+	f.depend(second, first)
+
+	ready, blocked, err := Frontier(ctx, f.View)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameNodeIDs(ready, matter, first) {
+		t.Errorf("ready = %+v, want the unblocked Matter and first Stage only; %s must inherit the second Stage's block", ready, step)
+	}
+	if len(blocked) != 1 || blocked[0].Node.ID != second || !sameNodeIDs(blocked[0].Blockers, first) {
+		t.Errorf("blocked = %+v, want the blocked Stage as the subtree's one actionable boundary", blocked)
+	}
+}
+
+func TestFrontier_SatisfiedMatterBlockerReleasesWholeSubtree(t *testing.T) {
+	f := newFixture(t)
+	blocker := f.matter("blocker", "The blocker")
+	matter := f.matter("held", "Blocked at Matter scale")
+	stage := f.stage(matter, "stage", "A Stage inside it")
+	step := f.step(stage, "step-01", "A Step inside that")
+	f.depend(matter, blocker)
+	f.start(blocker)
+	f.finish(blocker)
+
+	ready, blocked, err := Frontier(ctx, f.View)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocked) != 0 {
+		t.Fatalf("blocked = %+v, want none once the Matter blocker is locally complete", blocked)
+	}
+	if !sameNodeIDs(ready, matter, stage, step) {
+		t.Errorf("ready = %+v, want the whole released subtree without per-child edges", ready)
+	}
+}

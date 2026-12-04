@@ -40,7 +40,11 @@ func Sealed(ctx context.Context, v store.View, n store.Node) (bool, error) {
 	return completion.Sealed, err
 }
 
-// Blocked is one Planned node still waiting, and what it's waiting for.
+// Blocked is one shallowest Planned node still waiting, and the unmet
+// blockers holding its subtree. A node can wait on its own edges, on edges
+// inherited from an ancestor, or on both; when a Planned ancestor is also
+// waiting, the ancestor is the single actionable boundary and the descendant
+// does not receive its own row.
 type Blocked struct {
 	Node     store.Node
 	Blockers []store.Node
@@ -48,42 +52,100 @@ type Blocked struct {
 
 // Frontier computes MODEL §1's durable unblocked half of "next to start":
 // every Planned node whose every in-force `blocked-by` edge (D63 — BlockedBy
-// already reads only those) points at a node that is at least locally
-// complete (D29, D64). A Canceled or Paused blocker still blocks; a
-// tombstoned one does not, because BlockedBy never returns an edge to one
-// (D64). Ready is returned in creation order (D51: presentation-only);
-// Blocked pairs each still-waiting node with the specific blockers holding
-// it, so `status`'s and `next`'s "nothing unblocked" output can name them
-// rather than just say "blocked". Both are store-wide (D66) — the caller
+// already reads only those), and every such edge on each of its ancestors,
+// points at a node that is at least locally complete (D29, D64). A Canceled
+// or Paused blocker still blocks; a tombstoned one does not, because
+// BlockedBy never returns an edge to one (D64). Ready is returned in
+// creation order (D51: presentation-only). Blocked pairs each shallowest
+// still-waiting Planned node with the specific blockers holding it, so
+// `status`'s and `next`'s "nothing unblocked" output can name them rather
+// than just say "blocked". Both are store-wide (D66) — the caller
 // (status/next) narrows to its own read scope by filtering on Node.Repo.
 func Frontier(ctx context.Context, v store.View) (ready []store.Node, blocked []Blocked, err error) {
 	planned, err := v.Planned(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, n := range planned {
-		edges, err := v.BlockedBy(ctx, n.ID)
+
+	directUnmet := make(map[string][]store.Node)
+	unmetFor := func(node string) ([]store.Node, error) {
+		if unmet, ok := directUnmet[node]; ok {
+			return unmet, nil
+		}
+		edges, err := v.BlockedBy(ctx, node)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		var unmet []store.Node
 		for _, e := range edges {
 			blocker, err := v.Node(ctx, e.Blocker)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			ok, err := LocallyComplete(ctx, v, blocker)
 			if err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			if !ok {
 				unmet = append(unmet, blocker)
 			}
 		}
+		directUnmet[node] = unmet
+		return unmet, nil
+	}
+
+	var waiting []Blocked
+	waitingIDs := make(map[string]bool)
+	for _, n := range planned {
+		var unmet []store.Node
+		seen := make(map[string]bool)
+		for cur := n; ; {
+			direct, err := unmetFor(cur.ID)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, blocker := range direct {
+				if !seen[blocker.ID] {
+					seen[blocker.ID] = true
+					unmet = append(unmet, blocker)
+				}
+			}
+			if cur.Parent == "" {
+				break
+			}
+			parent, err := v.Node(ctx, cur.Parent)
+			if err != nil {
+				return nil, nil, err
+			}
+			cur = parent
+		}
 		if len(unmet) == 0 {
 			ready = append(ready, n)
 		} else {
-			blocked = append(blocked, Blocked{Node: n, Blockers: unmet})
+			waiting = append(waiting, Blocked{Node: n, Blockers: unmet})
+			waitingIDs[n.ID] = true
+		}
+	}
+
+	// A blocked Planned ancestor is the one actionable row for its whole
+	// subtree. Descendants remain non-ready because their inherited edge set is
+	// unmet, but repeating each of them in status or next would make one wait
+	// look like many independent pieces of work.
+	for _, b := range waiting {
+		drop := false
+		for cur := b.Node; cur.Parent != ""; {
+			parent, err := v.Node(ctx, cur.Parent)
+			if err != nil {
+				return nil, nil, err
+			}
+			if waitingIDs[parent.ID] {
+				drop = true
+				break
+			}
+			cur = parent
+		}
+		if !drop {
+			blocked = append(blocked, b)
 		}
 	}
 	return ready, blocked, nil
@@ -94,9 +156,9 @@ func Frontier(ctx context.Context, v store.View) (ready []store.Node, blocked []
 // appears alone rather than beside its own Planned interior. This is drafted
 // vocabulary output 4's grain — Matters and one Stage, never a Matter's own
 // steps beside it — and it is presentation grain only: the dropped nodes are
-// still ready (starting one auto-starts its ancestors), and a workable
-// frontier inside a *blocked* ancestor still surfaces, because a blocked
-// ancestor is not in the ready list.
+// still ready (starting one auto-starts its ancestors). Nothing inside a
+// blocked ancestor reaches this list in the first place: Frontier's ancestor
+// clause has already marked the whole subtree unready.
 func CollapseReady(ctx context.Context, v store.View, ready []store.Node) ([]store.Node, error) {
 	inReady := make(map[string]bool, len(ready))
 	for _, n := range ready {
