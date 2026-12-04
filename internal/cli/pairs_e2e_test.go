@@ -177,6 +177,83 @@ func TestPair_NextIdleReusesWaitingSummaryWithoutChangingJSONShape(t *testing.T)
 	}
 }
 
+func TestPair_BlockedMatterHidesInteriorFromNextAndStatus(t *testing.T) {
+	dir, dbEnv := setupRepo(t)
+	alpha := mustJSON[nodePayload](t, runIn(t, dir, dbEnv, "plumbing", "matter", "create", "--title", "Alpha", "--json").stdout)
+	beta := mustJSON[nodePayload](t, runIn(t, dir, dbEnv, "plumbing", "matter", "create", "--title", "Beta", "--json").stdout)
+	betaStage := mustJSON[nodePayload](t, runIn(t, dir, dbEnv, "plumbing", "stage", "create", beta.Locator, "--title", "Build", "--json").stdout)
+	_ = mustJSON[nodePayload](t, runIn(t, dir, dbEnv, "plumbing", "step", "create", beta.Locator+"/"+betaStage.Locator, "--title", "Assemble", "--json").stdout)
+	if r := runIn(t, dir, dbEnv, "plumbing", "depend", "add", beta.Locator, "--blocked-by", alpha.Locator); r.exitCode != 0 {
+		t.Fatalf("depend add: exit=%d stderr=%q", r.exitCode, r.stderr)
+	}
+
+	nextJSON := runIn(t, dir, dbEnv, "plumbing", "next", "--json")
+	if nextJSON.exitCode != 0 {
+		t.Fatalf("next --json: exit=%d stderr=%q", nextJSON.exitCode, nextJSON.stderr)
+	}
+	var nextPayload struct {
+		Kind       string `json:"kind"`
+		Candidates []struct {
+			Address string `json:"address"`
+		} `json:"candidates"`
+	}
+	if err := json.Unmarshal([]byte(nextJSON.stdout), &nextPayload); err != nil {
+		t.Fatal(err)
+	}
+	if nextPayload.Kind != "no-cursor" || len(nextPayload.Candidates) != 1 || nextPayload.Candidates[0].Address != alpha.Locator {
+		t.Fatalf("next candidates = %+v, want only %s; nothing inside blocked %s may be offered", nextPayload, alpha.Locator, beta.Locator)
+	}
+
+	statusJSON := runIn(t, dir, dbEnv, "plumbing", "status", "--json")
+	if statusJSON.exitCode != 0 {
+		t.Fatalf("status --json: exit=%d stderr=%q", statusJSON.exitCode, statusJSON.stderr)
+	}
+	var statusPayload struct {
+		Repo struct {
+			Content struct {
+				Ready []struct {
+					Address string `json:"address"`
+				} `json:"ready"`
+				Blocked []struct {
+					Address   string `json:"address"`
+					BlockedBy []struct {
+						Address string `json:"address"`
+					} `json:"blockedBy"`
+				} `json:"blocked"`
+			} `json:"content"`
+		} `json:"repo"`
+	}
+	if err := json.Unmarshal([]byte(statusJSON.stdout), &statusPayload); err != nil {
+		t.Fatal(err)
+	}
+	content := statusPayload.Repo.Content
+	if len(content.Ready) != 1 || content.Ready[0].Address != alpha.Locator {
+		t.Fatalf("status ready = %+v, want only %s", content.Ready, alpha.Locator)
+	}
+	if len(content.Blocked) != 1 || content.Blocked[0].Address != beta.Locator ||
+		len(content.Blocked[0].BlockedBy) != 1 || content.Blocked[0].BlockedBy[0].Address != alpha.Locator {
+		t.Fatalf("status blocked = %+v, want one row for %s blocked by %s", content.Blocked, beta.Locator, alpha.Locator)
+	}
+
+	nextHuman := runIn(t, dir, dbEnv, "plumbing", "next")
+	if nextHuman.exitCode != 0 {
+		t.Fatalf("next: exit=%d stderr=%q", nextHuman.exitCode, nextHuman.stderr)
+	}
+	if strings.Contains(nextHuman.stdout, beta.Locator) {
+		t.Errorf("next = %q, want no candidate or interior row from blocked %s", nextHuman.stdout, beta.Locator)
+	}
+	statusHuman := runIn(t, dir, dbEnv, "plumbing", "status")
+	if statusHuman.exitCode != 0 {
+		t.Fatalf("status: exit=%d stderr=%q", statusHuman.exitCode, statusHuman.stderr)
+	}
+	if strings.Contains(statusHuman.stdout, beta.Locator+"/"+betaStage.Locator) || strings.Contains(statusHuman.stdout, "step-01") {
+		t.Errorf("status = %q, want the blocked subtree hidden beneath %s", statusHuman.stdout, beta.Locator)
+	}
+	if strings.Count(statusHuman.stdout, "blocked-by:") != 1 {
+		t.Errorf("status = %q, want exactly one blocked-by row at the Matter boundary", statusHuman.stdout)
+	}
+}
+
 func TestPair_NextEndedCursorIncludesWaitingSummaryWhenIdle(t *testing.T) {
 	dir, dbEnv := setupRepo(t)
 	if r := runIn(t, dir, dbEnv, "plumbing", "gate", "declare", "reviewed-local", "--scale", "matter"); r.exitCode != 0 {

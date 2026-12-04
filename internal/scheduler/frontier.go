@@ -48,10 +48,9 @@ type Frontier struct {
 // The predicate is D64 at every scale, exactly once: a Planned node is Ready
 // when every in-force blocked-by edge on it — and on each of its ancestors —
 // is satisfied at locally complete. The ancestor clause is what makes the
-// rule scale-uniform for *dispatch*: engaging a Step inside a Matter whose
-// own edge is unmet would order work by something other than the graph. (The
-// read surface deliberately shows such interiors — a human may look inside a
-// blocked Matter; the scheduler may not reach into one.)
+// rule scale-uniform for dispatch and for the read frontier alike: engaging
+// or offering a Step inside a Matter whose own edge is unmet would order work
+// by something other than the graph.
 func Derive(ctx context.Context, v store.View, run store.Run, runCap int) (Frontier, error) {
 	f := Frontier{Run: run, Cap: runCap}
 	memberIDs, err := v.RunMatters(ctx, run.ID)

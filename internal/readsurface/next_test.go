@@ -240,24 +240,24 @@ func TestNext_NoCursorCandidates_CollapseToOutermostReady(t *testing.T) {
 	}
 }
 
-// TestNext_NoCursorCandidates_ReadyStageOfBlockedMatterStays pins drafted
-// output 4's own example: a Stage whose blockers are met surfaces even while
-// its Matter is blocked — collapse removes interiors of *ready* ancestors
-// only, never a workable frontier inside a blocked one.
-func TestNext_NoCursorCandidates_ReadyStageOfBlockedMatterStays(t *testing.T) {
+// TestNext_NoCursorCandidates_BlockedMatterHidesInterior is the blocked-
+// ancestor contract: a blocked Matter hides its whole Planned subtree from
+// the candidate frontier. A human may inspect that subtree deliberately, but
+// `next` must never offer it as work that can start now.
+func TestNext_NoCursorCandidates_BlockedMatterHidesInterior(t *testing.T) {
 	f := newFixture(t)
 	other := f.matter("scaffold", "scaffold")
 	m := f.matter("tiers", "tiers")
 	f.depend(m, other) // tiers blocked by scaffold, which is Planned: unmet
-	stage := f.stage(m, "identity-rules", "identity-rules")
+	_ = f.stage(m, "identity-rules", "identity-rules")
 
 	cur := f.current()
 	view := nextFor(t, f, cur)
 	if view.Kind != NoCursor {
 		t.Fatalf("Kind = %v, want NoCursor", view.Kind)
 	}
-	if len(view.Candidates) != 2 || view.Candidates[0].ID != other || view.Candidates[1].ID != stage {
-		t.Errorf("Candidates = %+v, want [scaffold tiers/identity-rules]", view.Candidates)
+	if len(view.Candidates) != 1 || view.Candidates[0].ID != other {
+		t.Errorf("Candidates = %+v, want [scaffold] only — nothing inside blocked tiers", view.Candidates)
 	}
 }
 
