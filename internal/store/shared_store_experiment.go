@@ -59,7 +59,7 @@ type ExperimentSource struct {
 	ambiguous  json.RawMessage
 }
 
-// Control fields are case-sensitive protocol names, unlike Go's default JSON
+// UnmarshalJSON reads case-sensitive control fields, unlike Go's default JSON
 // struct reader. Ambiguous retained evidence stays inert across rebuilds.
 func (source *ExperimentSource) UnmarshalJSON(raw []byte) error {
 	type plain ExperimentSource
@@ -161,6 +161,7 @@ func experimentExactJSON(raw json.RawMessage, typ reflect.Type) (json.RawMessage
 	return encoded, ambiguous, err
 }
 
+// MarshalJSON preserves ambiguous retained evidence without normalizing it.
 func (source ExperimentSource) MarshalJSON() ([]byte, error) {
 	if source.ambiguous != nil {
 		return source.ambiguous, nil
