@@ -276,7 +276,7 @@ func newLabExchangeFeed(t *testing.T) (*labExchangeFeed, string) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/origins"):
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/publisher-registrations"):
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/changes"):
 			var body struct {
@@ -753,8 +753,8 @@ func TestLaravelExchangeRoundTrip(t *testing.T) {
 		exchangePass(t, sb, cb, bb)
 		fixtureHTTP(t, "GET", f.endpoint()+"/changes", f.Outsider, nil, 404)
 		fixtureHTTP(t, "GET", strings.Replace(f.endpoint(), f.Org, f.OtherOrg, 1)+"/changes", f.Owner, nil, 404)
-		fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Member, map[string]string{"installation_id": ba.InstallationID}, 403)
-		fixtureHTTP(t, "DELETE", f.endpoint()+"/origins/"+bb.InstallationID, f.Owner, nil, 200)
+		fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Member, map[string]string{"publisher_id": ba.InstallationID}, 403)
+		fixtureHTTP(t, "DELETE", f.endpoint()+"/publisher-registrations/"+bb.InstallationID, f.Owner, nil, 200)
 		if err := sb.ExchangePass(labCtx, cb, bb, nil); err == nil {
 			t.Fatal("revoked origin could synchronize")
 		}
@@ -961,16 +961,16 @@ func TestLaravelExchangeIdentityCollisions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			forged.Host = bb.InstallationID
+			forged.PublisherID = bb.InstallationID
 			if actorChanged {
 				forged.Actions[0].Event.Actor = store.RoleActor("Forged")
 			}
-			fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Member, map[string]string{"installation_id": bb.InstallationID}, 200)
+			fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Member, map[string]string{"publisher_id": bb.InstallationID}, 200)
 			raw, err := json.Marshal(forged)
 			if err != nil {
 				t.Fatal(err)
 			}
-			change := store.ExchangeChange{Version: 1, InstallationID: bb.InstallationID, GroupID: forged.Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
+			change := store.ExchangeChange{Version: 2, InstallationID: bb.InstallationID, GroupID: forged.Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
 			for range 2 {
 				fixtureHTTP(t, "POST", f.endpoint()+"/changes", f.Member, map[string]any{"changes": []store.ExchangeChange{change}}, 200)
 			}
@@ -1074,7 +1074,7 @@ func TestLaravelExchangeIdentityCollisions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			change := store.ExchangeChange{Version: 1, InstallationID: ba.InstallationID, GroupID: briefs[1].Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
+			change := store.ExchangeChange{Version: 2, InstallationID: ba.InstallationID, GroupID: briefs[1].Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
 			fixtureHTTP(t, "POST", f.endpoint()+"/changes", f.Owner, map[string]any{"changes": []store.ExchangeChange{change}}, 200)
 			exchangePass(t, sa, ca, ba, briefs[2].Actions[0].Event.ID)
 			exchangePass(t, sb, cb, bb)
@@ -1161,7 +1161,7 @@ func TestLaravelExchangeMixedCollisionPreservesCanonicalActivity(t *testing.T) {
 	conflict := sourceDecision(t, p.hybrid, conflictGroup, "conflict")
 	before := followPreview(t, p.hybrid, ba.InstallationID)
 	nativeLog := labEvents(t, p.hybrid)
-	claim := store.ExperimentSource{Host: "33333333-3333-4333-8333-333333333333", Actions: []store.ExperimentAction{native.Actions[0], foreign.Actions[1]}}
+	claim := store.ExperimentSource{Version: 2, PublisherID: "33333333-3333-4333-8333-333333333333", Actions: []store.ExperimentAction{native.Actions[0], foreign.Actions[1]}}
 	claim.Actions[1].Event.Actor = store.RoleActor("ForgedForeign")
 	claim.Actions[1].Event.Causation = claim.Actions[0].Event.ID
 	claim.Actions[1].Event.Correlation = claim.Actions[0].Event.ID
@@ -1169,8 +1169,8 @@ func TestLaravelExchangeMixedCollisionPreservesCanonicalActivity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	change := store.ExchangeChange{Version: 1, InstallationID: claim.Host, GroupID: claim.Actions[0].Event.ID, SourceRepoID: p.repo, Source: string(raw)}
-	fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Owner, map[string]string{"installation_id": claim.Host}, 200)
+	change := store.ExchangeChange{Version: 2, InstallationID: claim.PublisherID, GroupID: claim.Actions[0].Event.ID, SourceRepoID: p.repo, Source: string(raw)}
+	fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Owner, map[string]string{"publisher_id": claim.PublisherID}, 200)
 	check := func() {
 		t.Helper()
 		after := followPreview(t, p.hybrid, ba.InstallationID)
@@ -1179,7 +1179,7 @@ func TestLaravelExchangeMixedCollisionPreservesCanonicalActivity(t *testing.T) {
 			for _, a := range after.Activities {
 				if a.Event.ID == want.Event.ID {
 					found++
-					if !reflect.DeepEqual(a.Event, want.Event) || a.Origin != foreign.Host || a.Disposition != "integrated" {
+					if !reflect.DeepEqual(a.Event, want.Event) || a.Origin != foreign.PublisherID || a.Disposition != "integrated" {
 						t.Fatalf("mixed collision replaced canonical foreign activity: %+v", a)
 					}
 				}
@@ -1240,7 +1240,7 @@ func TestLaravelExchangeCommittedPages(t *testing.T) {
 	b, sb := exchangeHost(t)
 	ba := exchangeBind(t, sa, a, f.endpoint())
 	bb := exchangeBind(t, sb, b, f.endpoint())
-	fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Owner, map[string]string{"installation_id": ba.InstallationID}, 200)
+	fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Owner, map[string]string{"publisher_id": ba.InstallationID}, 200)
 	var changes []store.ExchangeChange
 	var subjects []string
 	// Cross the server's 100-record page boundary; this is test scope, not a quota.
@@ -1258,7 +1258,7 @@ func TestLaravelExchangeCommittedPages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		changes = append(changes, store.ExchangeChange{Version: 1, InstallationID: ba.InstallationID, GroupID: group, SourceRepoID: a.repo, Source: string(raw)})
+		changes = append(changes, store.ExchangeChange{Version: 2, InstallationID: ba.InstallationID, GroupID: group, SourceRepoID: a.repo, Source: string(raw)})
 		subjects = append(subjects, n.ID)
 	}
 	fixtureHTTP(t, "POST", f.endpoint()+"/changes", f.Owner, map[string]any{"changes": changes}, 200)
@@ -1411,7 +1411,7 @@ func TestSharedStoreIncompatibleSourceVersionExchange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		change := store.ExchangeChange{Version: 1, InstallationID: src.Host, GroupID: src.Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
+		change := store.ExchangeChange{Version: 2, InstallationID: ba.Binding.InstallationID, GroupID: src.Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
 		fixtureHTTP(t, "POST", endpoint+"/changes", "token", map[string]any{"changes": []store.ExchangeChange{change}}, http.StatusNoContent)
 		return change.GroupID
 	}
@@ -1426,11 +1426,11 @@ func TestSharedStoreIncompatibleSourceVersionExchange(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if src.Version != 1 {
-			t.Fatalf("exported source version = %d, want 1", src.Version)
+		if src.Version != 2 {
+			t.Fatalf("exported source version = %d, want 2", src.Version)
 		}
 		if i == 0 {
-			src.Version = 2
+			src.Host, src.PublisherID = src.PublisherID, ""
 			badGroup = post(src)
 		} else {
 			goodGroup, goodMatter = post(src), n.ID
@@ -1793,7 +1793,7 @@ func TestExchangePassReusesConnections(t *testing.T) {
 					t.Errorf("unexpected protocol %s", r.Proto)
 				}
 				w.Header().Set("Content-Type", "application/json")
-				if strings.HasSuffix(r.URL.Path, "/origins") {
+				if strings.HasSuffix(r.URL.Path, "/publisher-registrations") {
 					_, _ = io.WriteString(w, `{"registered":true}`)
 				} else {
 					_, _ = io.WriteString(w, `{"changes":[],"cursor":0}`)
@@ -1847,7 +1847,7 @@ func TestRunExchangeTruncatedSuccessResponse(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/origins"):
+		case strings.HasSuffix(r.URL.Path, "/publisher-registrations"):
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "POST":
 			posts++
@@ -1902,4 +1902,137 @@ func TestRunExchangeTruncatedSuccessResponse(t *testing.T) {
 	if err != nil || len(done.PendingUpload) != 0 || len(done.Retained) != 1 || done.Binding != before.Binding {
 		t.Fatal("same-binding immutable retry failed", done.Categories, err)
 	}
+}
+
+func TestSharedStorePopulatedV1ExchangeCutover(t *testing.T) {
+	for i, marker := range []string{"", `"Version":0,`, `"Version":1,`} {
+		t.Run(fmt.Sprintf("historical-%d", i), func(t *testing.T) {
+			feed, endpoint := newLabExchangeFeed(t)
+			a, sa := exchangeHost(t)
+			b, sb := exchangeHost(t)
+			ba := exchangeBind(t, sa, a, endpoint)
+			bb := exchangeBind(t, sb, b, endpoint)
+			n, err := writesurface.CreateMatter(labCtx, sa, store.ActorHuman, a.repo, "Retained v1", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			group := sourceGroup(t, sa, n.ID, store.TypeMatterCreated)
+			source, err := sa.ExperimentExport(labCtx, ba.InstallationID, group)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.Version, source.Host, source.PublisherID = 0, source.PublisherID, ""
+			raw, err := json.Marshal(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Preserve explicit zero, whitespace, and the historical wire name.
+			exact := " \t{" + marker + string(raw[1:]) + "\r\n"
+			legacy := map[string]any{"version": 1, "installation_id": ba.InstallationID, "group_id": group, "source_repo_id": a.repo, "source": exact}
+			captured, _ := json.Marshal(legacy)
+			dba, err := sql.Open("sqlite", a.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dba.Close()
+			if _, err := dba.Exec(`INSERT INTO exchange_exports VALUES(?,?,?)`, a.repo, group, string(captured)); err != nil {
+				t.Fatal(err)
+			}
+			client := store.ExchangeClient{HTTP: http.DefaultClient}
+			feed.failNextChanges()
+			if err := sa.ExchangePass(labCtx, client, ba, []string{group}); err == nil {
+				t.Fatal("lost acknowledgement was not exercised")
+			}
+			exchangePass(t, sa, client, ba, group)
+			if len(feed.changes) != 1 || feed.changes[0].Version != 2 || feed.changes[0].Source != exact || feed.changes[0].GroupID != group {
+				t.Fatal("cutover changed historical publication", feed.changes)
+			}
+			var retained string
+			if err := dba.QueryRow(`SELECT envelope FROM exchange_exports WHERE repo=? AND group_id=?`, a.repo, group).Scan(&retained); err != nil || retained != string(captured) {
+				t.Fatal("queued capture was rewritten", err)
+			}
+			// Seed an unapplied receipt from the old executable. Redelivery may
+			// change only the outer protocol version/name, not immutable facts.
+			legacy["sequence"] = 1
+			inbox, _ := json.Marshal(legacy)
+			dbb, err := sql.Open("sqlite", b.db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer dbb.Close()
+			if _, err := dbb.Exec(`INSERT INTO exchange_inbox(repo,sequence,envelope) VALUES(?,1,?)`, b.repo, string(inbox)); err != nil {
+				t.Fatal(err)
+			}
+			original := feed.changes[0]
+			for _, mutate := range []func(*store.ExchangeChange){
+				func(c *store.ExchangeChange) { c.Source += " " },
+				func(c *store.ExchangeChange) { c.UploaderID = 9 },
+				func(c *store.ExchangeChange) { c.ReceivedAt = "2026-12-04T00:00:00Z" },
+				func(c *store.ExchangeChange) { c.SourceRepoID = b.repo },
+				func(c *store.ExchangeChange) { c.GroupID = n.ID },
+				func(c *store.ExchangeChange) { c.InstallationID = bb.InstallationID },
+			} {
+				feed.changes[0] = original
+				mutate(&feed.changes[0])
+				if err := sb.ExchangePass(labCtx, client, bb, nil); err == nil {
+					t.Fatal("changed immutable receipt accepted")
+				}
+			}
+			feed.changes[0] = original
+			// Offline application works before any network reconciliation.
+			if err := sb.ApplyExchangeInbox(labCtx, bb); err != nil {
+				t.Fatal(err)
+			}
+			exchangePass(t, sb, client, bb)
+			sourceDecision(t, sb, group, "integrated")
+			if err := dbb.QueryRow(`SELECT envelope FROM exchange_inbox WHERE repo=? AND sequence=1`, b.repo).Scan(&retained); err != nil || retained != string(inbox) {
+				t.Fatal("historical inbox was rewritten", err)
+			}
+		})
+	}
+}
+
+func TestSharedStoreHistoricalDualIdentityReceipt(t *testing.T) {
+	feed, endpoint := newLabExchangeFeed(t)
+	a, sa := exchangeHost(t)
+	b, sb := exchangeHost(t)
+	ba := exchangeBind(t, sa, a, endpoint)
+	bb := exchangeBind(t, sb, b, endpoint)
+	n, err := writesurface.CreateMatter(labCtx, sa, store.ActorHuman, a.repo, "Historical dual identity", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := sourceGroup(t, sa, n.ID, store.TypeMatterCreated)
+	source, err := sa.ExperimentExport(labCtx, ba.InstallationID, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Host = ba.InstallationID // previously unknown PublisherID must not replace Host
+	raw, _ := json.Marshal(source)
+	exact := " \t" + string(raw) + "\n"
+	change := store.ExchangeChange{Version: 2, Sequence: 1, InstallationID: ba.InstallationID, GroupID: group, SourceRepoID: a.repo, Source: exact}
+	feed.changes = []store.ExchangeChange{change}
+	legacy, _ := json.Marshal(map[string]any{"version": 1, "sequence": 1, "installation_id": ba.InstallationID, "group_id": group, "source_repo_id": a.repo, "source": exact})
+	db, err := sql.Open("sqlite", b.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO exchange_inbox(repo,sequence,envelope) VALUES(?,1,?)`, b.repo, string(legacy)); err != nil {
+		t.Fatal(err)
+	}
+	before := len(labEvents(t, sb))
+	if err := sb.ApplyExchangeInbox(labCtx, bb); err != nil {
+		t.Fatal("historical offline application blocked", err)
+	}
+	exchangePass(t, sb, store.ExchangeClient{HTTP: http.DefaultClient}, bb)
+	d := sourceDecision(t, sb, group, "conflict")
+	if len(d.Effects) != 0 || len(labEvents(t, sb)) != before {
+		t.Fatal("historical dual identity acquired effects", d)
+	}
+	var retained string
+	if err := db.QueryRow(`SELECT envelope FROM exchange_inbox WHERE repo=? AND sequence=1`, b.repo).Scan(&retained); err != nil || retained != string(legacy) {
+		t.Fatal("historical evidence was rewritten", err)
+	}
+	labRebuild(t, sb)
 }

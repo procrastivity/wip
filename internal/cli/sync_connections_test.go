@@ -329,7 +329,7 @@ func TestSyncAmpNamedLifecycle(t *testing.T) {
 			reads.Add(1)
 			_, _ = fmt.Fprint(w, `{"data":[{"id":"repo-one"}],"next_page_url":null}`)
 		case "/api/organizations/org-one/repos/repo-one/deletion":
-			_, _ = fmt.Fprint(w, `{"repo":{"id":"repo-one","name":"Fixture"},"changes":0,"origins":0}`)
+			_, _ = fmt.Fprint(w, `{"repo":{"id":"repo-one","name":"Fixture"},"changes":0,"publisher_registrations":0}`)
 		case "/api/organizations/org-one/repos/repo-one":
 			if deletes.Add(1) == 1 {
 				w.WriteHeader(401)

@@ -662,7 +662,7 @@ func TestRunExchangeEncodedByteBatches(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				changes = append(changes, store.ExchangeChange{Version: 1, InstallationID: status.Binding.InstallationID, GroupID: id, SourceRepoID: p.repo, Source: string(raw)})
+				changes = append(changes, store.ExchangeChange{Version: 2, InstallationID: status.Binding.InstallationID, GroupID: id, SourceRepoID: p.repo, Source: string(raw)})
 			}
 			encode := func() []byte {
 				raw, err := json.Marshal(map[string]any{"changes": changes})
@@ -810,7 +810,7 @@ func TestRunExchangeAtomicBatchFailures(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				change, err := json.Marshal(store.ExchangeChange{Version: 1, InstallationID: status.Binding.InstallationID, GroupID: id, SourceRepoID: p.repo, Source: string(raw)})
+				change, err := json.Marshal(store.ExchangeChange{Version: 2, InstallationID: status.Binding.InstallationID, GroupID: id, SourceRepoID: p.repo, Source: string(raw)})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -1382,7 +1382,7 @@ func TestLaravelNamedConnections(t *testing.T) {
 		originals = append(originals, src)
 	}
 	for _, f := range []*laravelFixture{personal, work} {
-		fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Owner, map[string]string{"installation_id": origin}, 200)
+		fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Owner, map[string]string{"publisher_id": origin}, 200)
 		var changes []store.ExchangeChange
 		for _, src := range originals {
 			if f == work {
@@ -1392,7 +1392,7 @@ func TestLaravelNamedConnections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			changes = append(changes, store.ExchangeChange{Version: 1, InstallationID: origin, GroupID: src.Actions[0].Event.ID, SourceRepoID: foreign.repo, Source: string(raw)})
+			changes = append(changes, store.ExchangeChange{Version: 2, InstallationID: origin, GroupID: src.Actions[0].Event.ID, SourceRepoID: foreign.repo, Source: string(raw)})
 		}
 		fixtureHTTP(t, "POST", f.endpoint()+"/changes", f.Owner, map[string]any{"changes": changes}, 200)
 	}
@@ -1573,12 +1573,12 @@ func TestLaravelLegacyActionReservation(t *testing.T) {
 	}}
 	post := func(endpoint string, source store.ExperimentSource) {
 		t.Helper()
-		fixtureHTTP(t, "POST", endpoint+"/origins", f.Owner, map[string]string{"installation_id": origin}, 200)
+		fixtureHTTP(t, "POST", endpoint+"/publisher-registrations", f.Owner, map[string]string{"publisher_id": origin}, 200)
 		raw, err := json.Marshal(source)
 		if err != nil {
 			t.Fatal(err)
 		}
-		change := store.ExchangeChange{Version: 1, InstallationID: origin, GroupID: source.Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
+		change := store.ExchangeChange{Version: 2, InstallationID: origin, GroupID: source.Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw)}
 		fixtureHTTP(t, "POST", endpoint+"/changes", f.Owner, map[string]any{"changes": []store.ExchangeChange{change}}, 200)
 	}
 	client := store.ExchangeClient{HTTP: http.DefaultClient, Token: f.Owner}
@@ -1897,13 +1897,13 @@ func TestLaravelExplicitSyncCLI(t *testing.T) {
 	foreign.Event.Actor = store.RoleActor("ForgedForeign")
 	foreign.Event.Correlation = native.Event.ID
 	foreign.Event.Causation = native.Event.ID
-	claim := store.ExperimentSource{Host: "44444444-4444-4444-8444-444444444444", Actions: []store.ExperimentAction{native, foreign}}
+	claim := store.ExperimentSource{Version: 2, PublisherID: "44444444-4444-4444-8444-444444444444", Actions: []store.ExperimentAction{native, foreign}}
 	encoded, err := json.Marshal(claim)
 	if err != nil {
 		t.Fatal(err)
 	}
-	change := store.ExchangeChange{Version: 1, InstallationID: claim.Host, GroupID: native.Event.ID, SourceRepoID: foreign.Event.Repo, Source: string(encoded)}
-	fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Owner, map[string]string{"installation_id": claim.Host}, 200)
+	change := store.ExchangeChange{Version: 2, InstallationID: claim.PublisherID, GroupID: native.Event.ID, SourceRepoID: foreign.Event.Repo, Source: string(encoded)}
+	fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Owner, map[string]string{"publisher_id": claim.PublisherID}, 200)
 	for range 2 {
 		fixtureHTTP(t, "POST", f.endpoint()+"/changes", f.Owner, map[string]any{"changes": []store.ExchangeChange{change}}, 200)
 		ca.sync(t, true, "run")
@@ -2017,7 +2017,7 @@ func TestLaravelExplicitSyncCLILostResponsesAndRevocation(t *testing.T) {
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		kind := int32(0)
-		if strings.HasSuffix(resp.Request.URL.Path, "/origins") {
+		if strings.HasSuffix(resp.Request.URL.Path, "/publisher-registrations") {
 			kind = 1
 		}
 		if strings.HasSuffix(resp.Request.URL.Path, "/changes") {
@@ -2085,11 +2085,14 @@ func TestLaravelExplicitSyncCLILostResponsesAndRevocation(t *testing.T) {
 	if err := <-writeResult; err != nil {
 		t.Fatal(err)
 	}
-	var stats struct{ Count, Origins int }
+	var stats struct {
+		Count                  int
+		PublisherRegistrations int `json:"publisher_registrations"`
+	}
 	if err := json.Unmarshal(f.php(t, "tests/Support/exchange-fixture.php", "stats"), &stats); err != nil {
 		t.Fatal(err)
 	}
-	if stats.Count != 1 || stats.Origins != 1 || len(c.status(t).PendingUpload) != 2 {
+	if stats.Count != 1 || stats.PublisherRegistrations != 1 || len(c.status(t).PendingUpload) != 2 {
 		t.Fatal("lost response checkpoint/ack", stats)
 	}
 	f.stop()
@@ -2102,12 +2105,12 @@ func TestLaravelExplicitSyncCLILostResponsesAndRevocation(t *testing.T) {
 	if err := json.Unmarshal(f.php(t, "tests/Support/exchange-fixture.php", "stats"), &stats); err != nil {
 		t.Fatal(err)
 	}
-	if stats.Count != 2 || stats.Origins != 1 {
+	if stats.Count != 2 || stats.PublisherRegistrations != 1 {
 		t.Fatal("retry duplicate receipt", stats)
 	}
 	// Origin revocation and tenant membership are enforced on the actual pass,
 	// never treated as local setup failures or permission to replay elsewhere.
-	fixtureHTTP(t, "DELETE", f.endpoint()+"/origins/"+after.Binding.InstallationID, f.Owner, nil, 200)
+	fixtureHTTP(t, "DELETE", f.endpoint()+"/publisher-registrations/"+after.Binding.InstallationID, f.Owner, nil, 200)
 	c.sync(t, false, "run")
 	c.sync(t, true, "status")
 	c.matter(t, "Revoked origin ordinary local work")
@@ -2326,7 +2329,7 @@ func TestSharedStoreExchangeProjectScope(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/origins"):
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/publisher-registrations"):
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/changes"):
 			raw, err := io.ReadAll(r.Body)
@@ -2441,7 +2444,7 @@ func TestSharedStoreExchangeProjectScope(t *testing.T) {
 		t.Fatal("verified self-echo was not inert", echo, err)
 	}
 	forged := source
-	forged.Host = "44444444-4444-4444-8444-444444444444"
+	forged.PublisherID = "44444444-4444-4444-8444-444444444444"
 	claim, err := s.ExperimentImportBound(labCtx, forged, p.repo)
 	if err != nil || claim.Disposition != "conflict" {
 		t.Fatal("unverified origin claimed native identity", claim, err)

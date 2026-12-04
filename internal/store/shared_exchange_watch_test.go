@@ -472,7 +472,7 @@ func TestForegroundWatchSelectionAndHolds(t *testing.T) {
 }
 
 func TestForegroundWatchExchangeRefusals(t *testing.T) {
-	for _, route := range []string{"/origins", "/changes", "/blobs/"} {
+	for _, route := range []string{"/publisher-registrations", "/changes", "/blobs/"} {
 		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
 			t.Run(fmt.Sprintf("%s/%d", route, status), func(t *testing.T) {
 				a, s := exchangeHost(t)

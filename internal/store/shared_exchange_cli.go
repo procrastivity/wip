@@ -455,7 +455,7 @@ func (s *Store) runExchange(ctx context.Context, c ExchangeClient, status Exchan
 	}
 	// Register/download even when nothing is outgoing. A successful batch gets
 	// atomic per-original acknowledgements, never inferred from a cursor.
-	if err := c.request(ctx, "POST", status.Binding.Endpoint+"/origins", map[string]string{"installation_id": status.Binding.InstallationID}, nil); err != nil {
+	if err := c.request(ctx, "POST", status.Binding.Endpoint+"/publisher-registrations", map[string]string{"publisher_id": status.Binding.InstallationID}, nil); err != nil {
 		return status, err
 	}
 	var batch []ExchangeChange

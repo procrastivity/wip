@@ -595,9 +595,9 @@ func addDeleteCommand(root *cobra.Command, streams *iostreams.Streams, write fun
 		c.Account = api.account
 		path := "/api/organizations/" + org + "/repos/" + remote
 		var preview struct {
-			Repo    remoteIdentity `json:"repo"`
-			Changes int            `json:"changes"`
-			Origins int            `json:"origins"`
+			Repo                   remoteIdentity `json:"repo"`
+			Changes                int            `json:"changes"`
+			PublisherRegistrations int            `json:"publisher_registrations"`
 		}
 		if err := api.request(cmd.Context(), "GET", path+"/deletion", nil, &preview); err != nil {
 			return fmt.Errorf("sync: deletion preview unavailable (404 means absent OR inaccessible): %w", err)
@@ -610,7 +610,7 @@ func addDeleteCommand(root *cobra.Command, streams *iostreams.Streams, write fun
 		if dry {
 			return write(cmd, result)
 		}
-		ok, err := confirmReset(cmd, streams.Err, yes, fmt.Sprintf("Permanently delete %q (%s) at %s as account %s? %d changes, %d origins. Collaborators lose this server Repo; local work is not erased. %s", preview.Repo.Name, remote, c.Server+path, c.Account, preview.Changes, preview.Origins, warning))
+		ok, err := confirmReset(cmd, streams.Err, yes, fmt.Sprintf("Permanently delete %q (%s) at %s as account %s? %d changes, %d publisher registrations. Collaborators lose this server Repo; local work is not erased. %s", preview.Repo.Name, remote, c.Server+path, c.Account, preview.Changes, preview.PublisherRegistrations, warning))
 		if err != nil {
 			return err
 		}

@@ -86,7 +86,7 @@ func applyPair(ctx context.Context, s *store.Store, repo string, selected select
 	}
 	status, err = s.PairExchangeConnectionAt(ctx, repo, selected.Server+path, selected.Connection, api.account, generation.Repo, generation.Connection)
 	if err == nil {
-		err = api.request(ctx, "POST", path+"/origins", map[string]string{"installation_id": status.Binding.InstallationID}, nil)
+		err = api.request(ctx, "POST", path+"/publisher-registrations", map[string]string{"publisher_id": status.Binding.InstallationID}, nil)
 	}
 	if err == nil {
 		err = withRegistryLock(func(_ string) error {

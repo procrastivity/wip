@@ -43,7 +43,7 @@ func TestExchangeForgetLateResponse(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				incoming = []store.ExchangeChange{{Version: 1, Sequence: 1, InstallationID: origin, GroupID: source.Actions[0].Event.ID, SourceRepoID: foreign.repo, Source: string(raw)}}
+				incoming = []store.ExchangeChange{{Version: 2, Sequence: 1, InstallationID: origin, GroupID: source.Actions[0].Event.ID, SourceRepoID: foreign.repo, Source: string(raw)}}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if (phase == "upload" && r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/changes")) || (phase == "download" && r.Method == "GET") {

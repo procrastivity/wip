@@ -371,7 +371,7 @@ func TestSyncRepoDelete(t *testing.T) {
 					if mode == "replacement" {
 						resetWrite(t, credentials, fmt.Sprintf(`{"Version":1,"Connections":{"office":{"Server":%q,"Account":"11","Token":"replacement"}}}`, server.URL))
 					}
-					_, _ = fmt.Fprint(w, `{"repo":{"id":"Repo","name":"Trial"},"changes":7,"origins":2}`)
+					_, _ = fmt.Fprint(w, `{"repo":{"id":"Repo","name":"Trial"},"changes":7,"publisher_registrations":2}`)
 				case "/api/organizations/Org/repos/Repo":
 					if r.Method != "DELETE" {
 						t.Error("not DELETE")

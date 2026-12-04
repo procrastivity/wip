@@ -56,8 +56,9 @@ func labContentClaim(t *testing.T, s *store.Store, base store.ExperimentSource, 
 	}
 	id := s.NewID()
 	return store.ExperimentSource{
-		Version: base.Version,
-		Host:    base.Host,
+		Version:     base.Version,
+		Host:        base.Host,
+		PublisherID: base.PublisherID,
 		Actions: []store.ExperimentAction{{
 			Event: store.Event{
 				ID: id, Type: eventType, OccurredAt: base.Actions[0].Event.OccurredAt,
@@ -1359,7 +1360,7 @@ func TestSharedStoreContentBlobMetadataMismatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		change := store.ExchangeChange{
-			Version: 1, InstallationID: ba.InstallationID,
+			Version: 2, InstallationID: ba.InstallationID,
 			GroupID: src.Actions[0].Event.ID, SourceRepoID: a.repo, Source: string(raw),
 		}
 		fixtureHTTP(t, "POST", endpoint+"/changes", "token",
@@ -1543,8 +1544,8 @@ func TestLaravelExchangeBlobAccessAndSizing(t *testing.T) {
 	cb := store.ExchangeClient{HTTP: &http.Client{Timeout: 60 * time.Second}, Token: f.Member}
 
 	// Register the sender's origin so revocation has something to revoke.
-	fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Owner,
-		map[string]string{"installation_id": ba.InstallationID}, http.StatusOK)
+	fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Owner,
+		map[string]string{"publisher_id": ba.InstallationID}, http.StatusOK)
 
 	data := []byte("publisher boundary bytes")
 	digest := labDigest(data)
@@ -1579,7 +1580,7 @@ func TestLaravelExchangeBlobAccessAndSizing(t *testing.T) {
 	rawPut(f.endpoint()+"/blobs/"+digest+"?length="+strconv.Itoa(len(data)), f.Outsider, data, http.StatusNotFound)
 
 	// Revoke the origin: the changes channel refuses it, blob bytes do not.
-	fixtureHTTP(t, "DELETE", f.endpoint()+"/origins/"+ba.InstallationID, f.Owner, nil, http.StatusOK)
+	fixtureHTTP(t, "DELETE", f.endpoint()+"/publisher-registrations/"+ba.InstallationID, f.Owner, nil, http.StatusOK)
 	if err := sa.ExchangePass(labCtx, ca, ba, nil); err == nil {
 		t.Fatal("revoked origin synchronized changes")
 	}

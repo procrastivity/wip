@@ -81,7 +81,7 @@ func TestSyncOrbBootstrap(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"data":[{"id":"Last","remote_url":"github.com/Team/Last"}%s]}`, extra)
 				case "/api/organizations/Org/repos/First", "/api/organizations/Other/repos/Last":
 					_, _ = fmt.Fprint(w, `{"id":"destination"}`)
-				case "/api/organizations/Org/repos/First/origins", "/api/organizations/Other/repos/Last/origins":
+				case "/api/organizations/Org/repos/First/publisher-registrations", "/api/organizations/Other/repos/Last/publisher-registrations":
 					w.WriteHeader(204)
 				case "/api/organizations/Org/repos/First/changes":
 					firstPasses.Add(1)
@@ -238,7 +238,7 @@ func TestSyncInitSyncTimeout(t *testing.T) {
 					_, _ = fmt.Fprint(w, `{"data":[{"id":"Repo","name":"Project","remote_url":"github.com/Team/Project"}]}`)
 				case "/api/organizations/Org/repos/Repo":
 					_, _ = fmt.Fprint(w, `{"id":"Repo"}`)
-				case "/api/organizations/Org/repos/Repo/origins":
+				case "/api/organizations/Org/repos/Repo/publisher-registrations":
 					w.WriteHeader(http.StatusNoContent)
 				case "/api/organizations/Org/repos/Repo/changes":
 					if tc.cancelParent {
@@ -345,7 +345,7 @@ func TestSyncInitOnboarding(t *testing.T) {
 					_, _ = fmt.Fprint(w, `{"data":[],"next_page_url":null}`)
 				case "/api/organizations/Org/repos/Repo":
 					_, _ = fmt.Fprint(w, `{"id":"Repo","name":"Website"}`)
-				case "/api/organizations/Org/repos/Repo/origins":
+				case "/api/organizations/Org/repos/Repo/publisher-registrations":
 					w.WriteHeader(204)
 				case "/api/organizations/Org/repos/Repo/changes":
 					if failed.Load() {
@@ -527,7 +527,7 @@ func TestSyncInitPromptedOnboarding(t *testing.T) {
 					_, _ = fmt.Fprint(w, `{"id":"Repo","name":"Trial — λ"}`)
 				case "/api/organizations/Org/repos/Repo":
 					_, _ = fmt.Fprint(w, `{"id":"Repo","name":"Trial — λ"}`)
-				case "/api/organizations/Org/repos/Repo/origins":
+				case "/api/organizations/Org/repos/Repo/publisher-registrations":
 					registrations++
 					if mode == "registration-fails" && registrations == 1 {
 						w.WriteHeader(503)

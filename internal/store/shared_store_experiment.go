@@ -4,6 +4,7 @@ package store
 // It is not a production synchronization API or an authorization boundary.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -32,17 +33,13 @@ type ExperimentBaseline struct {
 	NativeEvent    string `json:",omitempty"`
 }
 
-// experimentSourceVersion is the portable-source schema this build writes and
-// interprets. The absent field is the same version-1 shape every export
-// predating the marker already used, so only a nonzero marker can be
-// incompatible.
-const experimentSourceVersion = 1
+const experimentSourceVersion = 2
 
-// experimentSourceCompatible reports whether this build can interpret the
-// marked source schema. Absent (0) is the legacy version-1 shape; anything
-// else is retained as an inspectable conflict, never applied.
-func experimentSourceCompatible(version int) bool {
-	return version == 0 || version == experimentSourceVersion
+// Version alone is insufficient: historical Version2/Host was unsupported
+// evidence before canonical v2 existed and must never acquire effects.
+func experimentSourceCompatible(source ExperimentSource) bool {
+	return source.ambiguous == nil && (source.Host != "" && source.PublisherID == "" && (source.Version == 0 || source.Version == 1) ||
+		source.Host == "" && source.PublisherID != "" && source.Version == 2)
 }
 
 // ExperimentSource is one complete committed source command and its origin.
@@ -50,14 +47,135 @@ func experimentSourceCompatible(version int) bool {
 // version-1 shape, so stored envelopes and captured retries stay readable;
 // ExperimentExport stamps experimentSourceVersion explicitly.
 type ExperimentSource struct {
-	Version int `json:",omitempty"`
-	Host    string
-	Actions []ExperimentAction
+	Version     int    `json:",omitempty"`
+	Host        string `json:",omitempty"`
+	PublisherID string `json:",omitempty"`
+	Actions     []ExperimentAction
 	// Derivative is nil for a complete raw group. When set, this source is the
 	// separately identified portable unit of the raw group Parent names, never
 	// a truncation of it: Actions are exactly the portable members. Excluded
 	// members remain in the sender's local event log, not the wire envelope.
 	Derivative *ExperimentDerivative `json:",omitempty"`
+	ambiguous  json.RawMessage
+}
+
+// Control fields are case-sensitive protocol names, unlike Go's default JSON
+// struct reader. Ambiguous retained evidence stays inert across rebuilds.
+func (source *ExperimentSource) UnmarshalJSON(raw []byte) error {
+	type plain ExperimentSource
+	var value plain
+	exact, ambiguous, err := experimentExactJSON(raw, reflect.TypeOf(value))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(exact, &value); err != nil {
+		return err
+	}
+	if ambiguous {
+		value.ambiguous = append(json.RawMessage(nil), raw...)
+	}
+	*source = ExperimentSource(value)
+	return nil
+}
+
+// Walk only the typed source envelope. Payload JSON and timestamps are opaque;
+// an alias elsewhere cannot overwrite an exact field or make evidence runnable.
+func experimentExactJSON(raw json.RawMessage, typ reflect.Type) (json.RawMessage, bool, error) {
+	for typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || typ == reflect.TypeOf(time.Time{}) || typ == reflect.TypeOf(json.RawMessage{}) {
+		return raw, false, nil
+	}
+	if typ.Kind() == reflect.Slice {
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return nil, false, err
+		}
+		ambiguous := false
+		for i, item := range items {
+			exact, found, err := experimentExactJSON(item, typ.Elem())
+			if err != nil {
+				return nil, false, err
+			}
+			items[i], ambiguous = exact, ambiguous || found
+		}
+		encoded, err := json.Marshal(items)
+		return encoded, ambiguous, err
+	}
+	if typ.Kind() != reflect.Struct {
+		return raw, false, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, false, err
+	}
+	types := map[string]reflect.Type{}
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		if field.PkgPath != "" {
+			continue
+		}
+		name := strings.Split(field.Tag.Get("json"), ",")[0]
+		if name == "" {
+			name = field.Name
+		}
+		types[name] = field.Type
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if _, err := dec.Token(); err != nil {
+		return nil, false, err
+	}
+	seen := map[string]bool{}
+	ambiguous := false
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return nil, false, err
+		}
+		name := key.(string)
+		for canonical := range types {
+			if strings.EqualFold(name, canonical) && (name != canonical || seen[name]) {
+				ambiguous = true
+				if name != canonical {
+					delete(fields, name)
+				}
+			}
+		}
+		seen[name] = true
+		var ignored json.RawMessage
+		if err := dec.Decode(&ignored); err != nil {
+			return nil, false, err
+		}
+	}
+	for name, child := range types {
+		if field, ok := fields[name]; ok {
+			exact, found, err := experimentExactJSON(field, child)
+			if err != nil {
+				return nil, false, err
+			}
+			fields[name], ambiguous = exact, ambiguous || found
+		}
+	}
+	encoded, err := json.Marshal(fields)
+	return encoded, ambiguous, err
+}
+
+func (source ExperimentSource) MarshalJSON() ([]byte, error) {
+	if source.ambiguous != nil {
+		return source.ambiguous, nil
+	}
+	type plain ExperimentSource
+	return json.Marshal(plain(source))
+}
+
+func (source ExperimentSource) publisher() string {
+	// Older services accepted Host plus unknown fields, including PublisherID.
+	// That provenance remains readable, but the compatibility gate stays XOR.
+	if source.Host != "" {
+		return source.Host
+	}
+	return source.PublisherID
 }
 
 // ExperimentDerivative marks an exported source as the portable unit of one
@@ -294,7 +412,7 @@ func experimentHistoricalParent(ctx context.Context, v View, repo, subject, befo
 // outcomes. Other settled conflicts still require their existing explicit
 // recheck; a later local edit must not silently approve a dependency cycle.
 func (s *Store) experimentRecoverableConflict(ctx context.Context, d ExperimentDecision, target string) (bool, error) {
-	if d.Reason == "unsupported family; original payload retained, no content overwritten" && experimentSourceCompatible(d.Source.Version) {
+	if d.Reason == "unsupported family; original payload retained, no content overwritten" && experimentSourceCompatible(d.Source) {
 		all := len(d.Source.Actions) > 0
 		for _, a := range d.Source.Actions {
 			all = all && coordinationType(a.Event.Type)
@@ -307,7 +425,7 @@ func (s *Store) experimentRecoverableConflict(ctx context.Context, d ExperimentD
 		d.Reason == "ancestor history differs from source observation" {
 		return true, nil
 	}
-	if !experimentSourceCompatible(d.Source.Version) {
+	if !experimentSourceCompatible(d.Source) {
 		return false, nil
 	}
 	hosts, err := exchangeTableExists(ctx, s.db, "experiment_native_origin_hosts")
@@ -319,7 +437,7 @@ func (s *Store) experimentRecoverableConflict(ctx context.Context, d ExperimentD
 		if a.Event.Repo != target || !experimentExchangePortable(a.Event, target) {
 			return false, nil
 		}
-		_, verified, err := experimentNativeMatch(ctx, v, a, d.Source.Host, hosts)
+		_, verified, err := experimentNativeMatch(ctx, v, a, d.Source.publisher(), hosts)
 		if err != nil || !verified {
 			return false, err
 		}
@@ -452,7 +570,7 @@ func (s *Store) ExperimentExport(ctx context.Context, host, correlation string) 
 	if host == "" || len(group) == 0 {
 		return ExperimentSource{}, fmt.Errorf("experiment: host and committed group required")
 	}
-	out := ExperimentSource{Version: experimentSourceVersion, Host: host}
+	out := ExperimentSource{Version: experimentSourceVersion, PublisherID: host}
 	for _, ev := range group {
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM experiment_effects WHERE id=?`, ev.ID).Scan(&count); err != nil {
@@ -626,7 +744,7 @@ func experimentPortableUnit(source ExperimentSource, repo string) (ExperimentSou
 	if unit == len(mask) {
 		return source, true
 	}
-	out := ExperimentSource{Version: source.Version, Host: source.Host, Derivative: &ExperimentDerivative{Parent: source.Actions[0].Event.Correlation}}
+	out := ExperimentSource{Version: source.Version, Host: source.Host, PublisherID: source.PublisherID, Derivative: &ExperimentDerivative{Parent: source.Actions[0].Event.Correlation}}
 	for i, a := range source.Actions {
 		if mask[i] {
 			out.Actions = append(out.Actions, a)
@@ -653,7 +771,7 @@ func (s *Store) ExperimentImportBound(ctx context.Context, source ExperimentSour
 }
 
 func (s *Store) experimentImport(ctx context.Context, source ExperimentSource, repo string, binding ...ExchangeBinding) (ExperimentDecision, error) {
-	if source.Host == "" || len(source.Actions) == 0 {
+	if source.publisher() == "" || len(source.Actions) == 0 {
 		return ExperimentDecision{}, fmt.Errorf("experiment: empty source")
 	}
 	group := source.Actions[0].Event.ID
@@ -720,13 +838,13 @@ func (s *Store) experimentImport(ctx context.Context, source ExperimentSource, r
 	// An unreadable source schema is never matched against native evidence
 	// under the wrong interpretation: its retained conflict names the
 	// rejected version, not a coincidental identity comparison.
-	if experimentSourceCompatible(source.Version) {
+	if experimentSourceCompatible(source) {
 		claims := append([]ExperimentAction{}, source.Actions...)
 		if source.Derivative != nil {
 			claims = append(claims, source.Derivative.Omitted...)
 		}
 		for _, a := range claims {
-			present, verified, err := experimentNativeMatch(ctx, v, a, source.Host, originHosts)
+			present, verified, err := experimentNativeMatch(ctx, v, a, source.publisher(), originHosts)
 			if err != nil {
 				return ExperimentDecision{}, err
 			}
@@ -757,7 +875,7 @@ func (s *Store) experimentImport(ctx context.Context, source ExperimentSource, r
 			// this is not permission to change any command bytes or its author.
 			var prior ExperimentSource
 			if len(binding) != 0 && target == repo && json.Unmarshal([]byte(old), &prior) == nil {
-				prior.Host = source.Host
+				prior.Host, prior.PublisherID = source.Host, source.PublisherID
 				comparable, err := json.Marshal(prior)
 				if err != nil {
 					return ExperimentDecision{}, err
@@ -918,8 +1036,8 @@ func (s *Store) experimentEvaluate(ctx context.Context, tx *sql.Tx, group string
 		baseline, eventID := a.Baseline, a.Event.ID
 		sourceRepo := a.Event.Repo
 		var present, verified bool
-		if experimentSourceCompatible(source.Version) {
-			present, verified, err = experimentNativeMatch(ctx, v, a, source.Host, originHosts)
+		if experimentSourceCompatible(source) {
+			present, verified, err = experimentNativeMatch(ctx, v, a, source.publisher(), originHosts)
 			if err != nil {
 				return ExperimentDecision{}, err
 			}
@@ -941,7 +1059,7 @@ func (s *Store) experimentEvaluate(ctx context.Context, tx *sql.Tx, group string
 			}
 		}
 		snapshotEvidence := true
-		if !nativeEcho && experimentSourceCompatible(source.Version) {
+		if !nativeEcho && experimentSourceCompatible(source) {
 			snapshotEvidence, err = experimentSnapshotObservations(ctx, v, a, target)
 			if err != nil {
 				return ExperimentDecision{}, err
@@ -955,7 +1073,7 @@ func (s *Store) experimentEvaluate(ctx context.Context, tx *sql.Tx, group string
 		}
 		var disposition, reason, effect string
 		var need bool
-		if !experimentSourceCompatible(source.Version) {
+		if !experimentSourceCompatible(source) {
 			// The schema marker is a group-level property: an unreadable
 			// version takes the same atomic path as a first-member conflict —
 			// every action retained as evidence, none effected — so receipt,
@@ -1277,7 +1395,7 @@ func experimentLaterAncestorProgress(ctx context.Context, v View, history []Even
 		}
 		rows, err := v.q.QueryContext(ctx, `SELECT a.id, s.id, s.source FROM experiment_actions a
 		 JOIN experiment_sources s ON s.id=a.source_group
-		 WHERE a.effect=? AND s.target_repo=? AND json_extract(s.source,'$.Host')=?`, event.ID, target, source.Host)
+		 WHERE a.effect=? AND s.target_repo=? AND COALESCE(json_extract(s.source,'$.PublisherID'),json_extract(s.source,'$.Host'))=?`, event.ID, target, source.publisher())
 		if err != nil {
 			return false, err
 		}
@@ -1302,7 +1420,7 @@ func experimentLaterAncestorProgress(ctx context.Context, v View, history []Even
 				continue // Never borrow a retired association's correspondence.
 			}
 			for _, action := range later.Actions {
-				if !experimentSourceCompatible(later.Version) || action.Event.ID != experimentOriginalID(key) ||
+				if !experimentSourceCompatible(later) || action.Event.ID != experimentOriginalID(key) ||
 					action.Event.Subject != event.Subject || action.Event.Repo != source.Actions[0].Event.Repo ||
 					action.Event.Correlation <= child.Correlation {
 					continue
@@ -1656,7 +1774,7 @@ func (s *Store) experimentActivitySnapshot(ctx context.Context, localOrigin, rep
 				continue // Automatic preservation evidence is not reported work.
 			}
 			key := experimentKey(d.target, a.Event.ID)
-			activity := ExperimentActivity{Event: a.Event, Origin: d.Source.Host, Disposition: d.Disposition, ReceivedAt: received, LastRecordedEvaluationAt: evaluated, Acknowledgement: ack}
+			activity := ExperimentActivity{Event: a.Event, Origin: d.Source.publisher(), Disposition: d.Disposition, ReceivedAt: received, LastRecordedEvaluationAt: evaluated, Acknowledgement: ack}
 			if e, ok := native[a.Event.ID]; ok && e.Actor != integrationEffectActor {
 				// A conflicting claim is inspectable in ExperimentActivities, not a
 				// replacement for authentic work. Even exact echoes cannot supply

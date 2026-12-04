@@ -131,7 +131,7 @@ func (s *Store) observeLocalSeals(ctx context.Context, tx *sql.Tx, repo string, 
 // in a command see the same pre-activation state; split receipts retain it via
 // the exemptions installed atomically with each declaration.
 func (s *Store) recordGateAdoptions(ctx context.Context, tx *sql.Tx, source ExperimentSource, target string) error {
-	if s.version < 18 || !experimentSourceCompatible(source.Version) {
+	if s.version < 18 || !experimentSourceCompatible(source) {
 		return nil
 	}
 	v := View{q: tx, schemaVersion: s.version}

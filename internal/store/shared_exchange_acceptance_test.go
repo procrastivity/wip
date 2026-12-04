@@ -954,14 +954,14 @@ func TestLaravelExchangeSyntheticProvenanceReceipts(t *testing.T) {
 			t.Fatal(err)
 		}
 		change := store.ExchangeChange{
-			Version:        1,
+			Version:        2,
 			InstallationID: foreignHost,
 			GroupID:        g,
 			SourceRepoID:   foreignRepo,
 			Source:         string(raw),
 		}
 		if i == 0 {
-			fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Owner, map[string]string{"installation_id": foreignHost}, 200)
+			fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Owner, map[string]string{"publisher_id": foreignHost}, 200)
 		}
 		fixtureHTTP(t, "POST", f.endpoint()+"/changes", f.Owner, map[string]any{"changes": []store.ExchangeChange{change}}, 200)
 	}
@@ -1221,11 +1221,11 @@ func TestLaravelExchangeIncompatibleSourceVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if src.Version != 1 {
-			t.Fatalf("exported source version = %d, want 1", src.Version)
+		if src.Version != 2 {
+			t.Fatalf("exported source version = %d, want 2", src.Version)
 		}
 		if i == 0 {
-			src.Version = 2
+			src.Host, src.PublisherID = src.PublisherID, ""
 			badGroup, badSource = group, src
 		} else {
 			goodGroup, goodMatter = group, n.ID
@@ -1235,12 +1235,12 @@ func TestLaravelExchangeIncompatibleSourceVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 		changes = append(changes, store.ExchangeChange{
-			Version: 1, InstallationID: ba.InstallationID, GroupID: group,
+			Version: 2, InstallationID: ba.InstallationID, GroupID: group,
 			SourceRepoID: a.repo, Source: string(raw),
 		})
 	}
-	fixtureHTTP(t, "POST", f.endpoint()+"/origins", f.Owner,
-		map[string]string{"installation_id": ba.InstallationID}, 200)
+	fixtureHTTP(t, "POST", f.endpoint()+"/publisher-registrations", f.Owner,
+		map[string]string{"publisher_id": ba.InstallationID}, 200)
 	fixtureHTTP(t, "POST", f.endpoint()+"/changes", f.Owner,
 		map[string]any{"changes": changes}, 200)
 
@@ -1258,8 +1258,8 @@ func TestLaravelExchangeIncompatibleSourceVersion(t *testing.T) {
 			continue
 		}
 		sawBad = true
-		if change.Version != 1 {
-			t.Fatalf("served envelope version = %d, want 1", change.Version)
+		if change.Version != 2 {
+			t.Fatalf("served envelope version = %d, want 2", change.Version)
 		}
 		var src store.ExperimentSource
 		if err := json.Unmarshal([]byte(change.Source), &src); err != nil {

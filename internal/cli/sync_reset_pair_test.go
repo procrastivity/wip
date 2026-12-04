@@ -59,7 +59,7 @@ func TestSyncExplicitPairHold(t *testing.T) {
 						}
 					}
 					_, _ = fmt.Fprint(w, `{"id":"Repo","name":"Trial"}`)
-				case "/api/organizations/Org/repos/Repo/origins":
+				case "/api/organizations/Org/repos/Repo/publisher-registrations":
 					if failed.Load() && mode == "registration-failure" {
 						w.WriteHeader(503)
 						return

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 )
@@ -27,17 +28,37 @@ type ExchangeBinding struct {
 	AssociationID                       string
 }
 
-// ExchangeChange v1 retains exact source JSON as a string. Authenticated uploader
+// ExchangeChange v2 retains exact source JSON as a string. Authenticated uploader
 // and receipt metadata are server observations, not original actor/time claims.
 type ExchangeChange struct {
 	Version        int    `json:"version"`
-	InstallationID string `json:"installation_id"`
+	InstallationID string `json:"publisher_id"`
 	GroupID        string `json:"group_id"`
 	SourceRepoID   string `json:"source_repo_id"`
 	Source         string `json:"source"`
 	Sequence       int64  `json:"sequence,omitempty"`
 	UploaderID     int64  `json:"uploader_id,omitempty"`
 	ReceivedAt     string `json:"received_at,omitempty"`
+}
+
+// UnmarshalJSON reads historical cached transport v1 without rewriting it.
+// Live transport accepts only v2; this is a retained-data reader, not an API alias.
+func (change *ExchangeChange) UnmarshalJSON(raw []byte) error {
+	type current ExchangeChange
+	var value struct {
+		current
+		LegacyID string `json:"installation_id"`
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if value.Version == 1 && value.InstallationID == "" {
+		value.InstallationID = value.LegacyID
+	} else if value.LegacyID != "" {
+		return fmt.Errorf("exchange: ambiguous publisher envelope")
+	}
+	*change = ExchangeChange(value.current)
+	return nil
 }
 
 // BindExchange initializes only opt-in disposable lab tables. Rebinding is an
@@ -322,7 +343,7 @@ func (s *Store) ExchangePass(ctx context.Context, c ExchangeClient, b ExchangeBi
 	if err := checkExchangeBinding(ctx, s.db, b); err != nil {
 		return err
 	}
-	if err := c.request(ctx, "POST", b.Endpoint+"/origins", map[string]string{"installation_id": b.InstallationID}, nil); err != nil {
+	if err := c.request(ctx, "POST", b.Endpoint+"/publisher-registrations", map[string]string{"publisher_id": b.InstallationID}, nil); err != nil {
 		return err
 	}
 	for _, group := range groups {
@@ -404,7 +425,7 @@ func (s *Store) exchangeExport(ctx context.Context, b ExchangeBinding, group str
 		if err != nil {
 			return ExchangeChange{}, err
 		}
-		change := ExchangeChange{Version: 1, InstallationID: b.InstallationID, GroupID: group, SourceRepoID: b.LocalRepo, Source: string(encoded)}
+		change := ExchangeChange{Version: 2, InstallationID: b.InstallationID, GroupID: group, SourceRepoID: b.LocalRepo, Source: string(encoded)}
 		encoded, err = json.Marshal(change)
 		if err != nil {
 			return ExchangeChange{}, err
@@ -443,12 +464,18 @@ func (s *Store) exchangeExport(ctx context.Context, b ExchangeBinding, group str
 	if err := json.Unmarshal([]byte(raw), &change); err != nil {
 		return ExchangeChange{}, err
 	}
+	if (change.Version != 1 && change.Version != 2) || change.InstallationID != b.InstallationID || change.GroupID != group || change.SourceRepoID != b.LocalRepo {
+		return ExchangeChange{}, fmt.Errorf("exchange: cached publication identity mismatch")
+	}
 	// Old captures may contain excluded actions, including in Derivative.
 	// Never replay those bytes or silently rewrite an immutable retry: the
 	// server might already have committed the original before a lost reply.
 	var source ExperimentSource
 	if err := json.Unmarshal([]byte(change.Source), &source); err != nil {
 		return ExchangeChange{}, err
+	}
+	if !experimentSourceCompatible(source) || source.publisher() != change.InstallationID {
+		return ExchangeChange{}, fmt.Errorf("exchange: cached source format is unsupported")
 	}
 	unit, portable := experimentPortableUnit(source, b.LocalRepo)
 	if !portable || len(unit.Actions) != len(source.Actions) || (source.Derivative != nil && len(source.Derivative.Omitted) != 0) {
@@ -459,6 +486,9 @@ func (s *Store) exchangeExport(ctx context.Context, b ExchangeBinding, group str
 			return ExchangeChange{}, err
 		}
 	}
+	// Only the outer wire contract changes. Cached envelope/source bytes and
+	// publication keys remain exactly as captured, including pending retries.
+	change.Version = 2
 	return change, nil
 }
 
@@ -749,14 +779,14 @@ func (s *Store) receiveExchangePage(ctx context.Context, b ExchangeBinding, afte
 		return err
 	}
 	for _, change := range changes {
-		if change.Version != 1 || change.Sequence != after+1 {
+		if change.Version != 2 || change.Sequence != after+1 {
 			return fmt.Errorf("exchange: unsupported version or noncontiguous page")
 		}
 		var source ExperimentSource
 		if err := json.Unmarshal([]byte(change.Source), &source); err != nil {
 			return err
 		}
-		if source.Host != change.InstallationID || len(source.Actions) == 0 || source.Actions[0].Event.ID != change.GroupID {
+		if source.publisher() != change.InstallationID || len(source.Actions) == 0 || source.Actions[0].Event.ID != change.GroupID {
 			return fmt.Errorf("exchange: invalid envelope")
 		}
 		if source.Derivative != nil && source.Derivative.Parent != change.GroupID {
@@ -774,7 +804,14 @@ func (s *Store) receiveExchangePage(ctx context.Context, b ExchangeBinding, afte
 		var old string
 		err = tx.QueryRowContext(ctx, `SELECT envelope FROM exchange_inbox WHERE repo=? AND sequence=?`, b.LocalRepo, change.Sequence).Scan(&old)
 		if err == nil && old != string(raw) {
-			return fmt.Errorf("exchange: committed feed changed")
+			var prior ExchangeChange
+			if json.Unmarshal([]byte(old), &prior) != nil || (prior.Version != 1 && prior.Version != 2) {
+				return fmt.Errorf("exchange: committed feed changed")
+			}
+			prior.Version = 2
+			if !reflect.DeepEqual(prior, change) {
+				return fmt.Errorf("exchange: committed feed changed")
+			}
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err

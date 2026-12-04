@@ -247,7 +247,7 @@ func TestSyncScopedOfflineRecheck(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":1}`))
 			return
 		}
-		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/origins") {
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/publisher-registrations") {
 			w.WriteHeader(201)
 			return
 		}

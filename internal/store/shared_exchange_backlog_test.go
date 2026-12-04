@@ -321,9 +321,10 @@ func TestSharedStoreBacklogTerminalConflicts(t *testing.T) {
 	// subject and baseline, different type and payload — what a second
 	// terminal exit would look like if one could be committed.
 	forged := store.ExperimentSource{
-		Version: plannedSource.Version,
-		Host:    plannedSource.Host,
-		Actions: append([]store.ExperimentAction(nil), plannedSource.Actions...),
+		Version:     plannedSource.Version,
+		Host:        plannedSource.Host,
+		PublisherID: plannedSource.PublisherID,
+		Actions:     append([]store.ExperimentAction(nil), plannedSource.Actions...),
 	}
 	action := &forged.Actions[0]
 	payload, err := json.Marshal(store.BacklogDeclined{Reason: "changed my mind"})
@@ -360,9 +361,10 @@ func TestSharedStoreBacklogTerminalConflicts(t *testing.T) {
 	accepted := labBacklog(t, p.fluke, p.repo, delegatedEntry.ID)
 
 	second := store.ExperimentSource{
-		Version: delegatedSource.Version,
-		Host:    delegatedSource.Host,
-		Actions: append([]store.ExperimentAction(nil), delegatedSource.Actions...),
+		Version:     delegatedSource.Version,
+		Host:        delegatedSource.Host,
+		PublisherID: delegatedSource.PublisherID,
+		Actions:     append([]store.ExperimentAction(nil), delegatedSource.Actions...),
 	}
 	action = &second.Actions[0]
 	payload, err = json.Marshal(store.BacklogDelegated{

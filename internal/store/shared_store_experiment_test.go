@@ -520,7 +520,7 @@ func TestSharedStoreGroupConflictAndSourceIdentity(t *testing.T) {
 		t.Fatal("unresolved child partially started ancestors")
 	}
 	labState(t, p.fluke, p.matter, store.Planned)
-	h.Host = "altered origin"
+	h.PublisherID = "altered origin"
 	if _, err := p.fluke.ExperimentImport(labCtx, h); err == nil {
 		t.Fatal("source identity accepted different immutable provenance")
 	}
@@ -1227,7 +1227,7 @@ func TestSharedStorePortableDerivativeExchange(t *testing.T) {
 		t.Fatalf("feed received %d changes, want exactly the mixed derivative", len(feed.changes))
 	}
 	wire := feed.changes[0]
-	if wire.Version != 1 || wire.GroupID != mixed || wire.SourceRepoID != a.repo {
+	if wire.Version != 2 || wire.GroupID != mixed || wire.SourceRepoID != a.repo {
 		t.Fatalf("envelope identity = %+v", wire)
 	}
 	var unit store.ExperimentSource
@@ -1385,6 +1385,7 @@ func TestSharedStoreLegacyUnsafeExport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source.Version, source.Host, source.PublisherID = 1, source.PublisherID, ""
 			if shape == "derivative" {
 				source.Derivative = &store.ExperimentDerivative{Parent: group, Omitted: source.Actions[1:]}
 				source.Actions = source.Actions[:1]
@@ -1449,20 +1450,20 @@ func TestSharedStoreLegacyUnsafeExport(t *testing.T) {
 func TestSharedStoreSourceVersion(t *testing.T) {
 	p := newLabPair(t)
 	h := labStart(t, p, p.hybrid, "Hybrid", "shared")
-	if h.Version != 1 {
-		t.Fatalf("exported source version = %d, want 1", h.Version)
+	if h.Version != 2 || h.PublisherID != "Hybrid" || h.Host != "" {
+		t.Fatalf("exported source format = %+v, want canonical v2", h)
 	}
 	raw, err := json.Marshal(h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"Version":1`) {
+	if !strings.Contains(string(raw), `"Version":2`) || strings.Contains(string(raw), `"Host"`) {
 		t.Fatalf("exported source JSON lacks the version marker: %s", raw)
 	}
 	// A pre-marker export is the same version-1 shape: Version absent
 	// marshals byte-identically and imports exactly as before.
 	legacy := h
-	legacy.Version = 0
+	legacy.Version, legacy.Host, legacy.PublisherID = 0, h.PublisherID, ""
 	legacyRaw, err := json.Marshal(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -1482,7 +1483,7 @@ func TestSharedStoreSourceVersion(t *testing.T) {
 	// no native writes, an unmistakable reason, and stable recheck/redelivery.
 	for i, version := range []int{2, 99} {
 		src := labStart(t, p, p.hybrid, "Hybrid", fmt.Sprintf("shared/step-%02d", i+1))
-		src.Version = version
+		src.Version, src.Host, src.PublisherID = version, src.PublisherID, ""
 		before := len(labEvents(t, p.fluke))
 		d := labImport(t, p.fluke, src, "conflict")
 		if !strings.Contains(d.Reason, fmt.Sprintf("incompatible source version %d", version)) || len(d.Effects) != 0 {
@@ -1498,6 +1499,53 @@ func TestSharedStoreSourceVersion(t *testing.T) {
 		labImport(t, p.fluke, src, "conflict")
 		if len(labEvents(t, p.fluke)) != before {
 			t.Fatalf("version %d retry/recheck appended events", version)
+		}
+	}
+	for i, shape := range []string{"version-alias", "identity-alias", "duplicate-version", "nested-action", "nested-event", "nested-ancestor", "nested-derivative"} {
+		n, err := writesurface.CreateMatter(labCtx, p.hybrid, store.ActorHuman, p.repo, fmt.Sprintf("Ambiguous %d", i), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		src, err := p.hybrid.ExperimentExport(labCtx, "Hybrid", sourceGroup(t, p.hybrid, n.ID, store.TypeMatterCreated))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch shape {
+		case "version-alias":
+			raw = []byte(strings.Replace(string(raw), `"Version":2`, `"Version":99,"version":2`, 1))
+		case "identity-alias":
+			raw = []byte(strings.Replace(string(raw), `"PublisherID":"Hybrid"`, `"Host":"Hybrid","host":"","publisherid":"Hybrid"`, 1))
+		case "duplicate-version":
+			raw = []byte(strings.Replace(string(raw), `"Version":2`, `"Version":99,"Version":2`, 1))
+		case "nested-action":
+			raw = []byte(strings.Replace(string(raw), `"Baseline":`, `"event":0,"Baseline":`, 1))
+		case "nested-event":
+			raw = []byte(strings.Replace(string(raw), `"Type":"matter.created"`, `"Type":"matter.created","type":"config.set"`, 1))
+		case "nested-ancestor":
+			raw = []byte(strings.Replace(string(raw), `"Ancestors":null`, `"Ancestors":[{"Subject":"`+n.ID+`","Event":"`+src.Actions[0].Event.ID+`","event":0}]`, 1))
+		case "nested-derivative":
+			raw = []byte(strings.Replace(string(raw), `"Actions":`, `"Derivative":{"Parent":"`+src.Actions[0].Event.ID+`","parent":0},"Actions":`, 1))
+		}
+		if err := json.Unmarshal(raw, &src); err != nil {
+			t.Fatal(err)
+		}
+		before := len(labEvents(t, p.fluke))
+		d := labImport(t, p.fluke, src, "conflict")
+		if len(d.Effects) != 0 || len(labEvents(t, p.fluke)) != before {
+			t.Fatal("ambiguous evidence acquired effects", shape, d)
+		}
+		retained, err := json.Marshal(d.Source)
+		if err != nil || string(retained) != string(raw) {
+			t.Fatal("ambiguous source shape was rewritten", shape, err)
+		}
+		labRebuild(t, p.fluke)
+		followRecheck(t, p.fluke, src, "conflict")
+		if len(labEvents(t, p.fluke)) != before {
+			t.Fatal("ambiguous evidence acquired effects after rebuild", shape)
 		}
 	}
 }

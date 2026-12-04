@@ -988,7 +988,7 @@ func TestSharedStoreStartBeforeLaterAncestorProgress(t *testing.T) {
 				labImportBound(t, p.fluke, finish, p.repo, "integrated")
 			}
 			if scenario == "other-origin" {
-				pause.Host, resume.Host, parentFinish.Host = "Other", "Other", "Other"
+				pause.PublisherID, resume.PublisherID, parentFinish.PublisherID = "Other", "Other", "Other"
 			}
 			if scenario == "local-lifecycle" {
 				if err := labVerbFinish(p.fluke, p.repo, "shared")(); err != nil {
