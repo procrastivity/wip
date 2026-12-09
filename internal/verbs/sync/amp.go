@@ -72,7 +72,10 @@ func exchangeAmp(ctx context.Context, c credentials) (credentials, time.Time, er
 	if err := ampRequest(ctx, c, "/api/amp/token", &issued); err != nil {
 		var status *httpStatusError
 		if errors.As(err, &status) && status.status == 403 {
-			return c, time.Time{}, fmt.Errorf("sync: Amp access is unlinked or revoked; explicitly run sync login --auth amp --link to request browser approval: %w", err)
+			if status.ampDenial != "" {
+				return c, time.Time{}, fmt.Errorf("sync: %s Explicitly run sync login --auth amp --link to request browser approval: %w", status.ampDenial, err)
+			}
+			return c, time.Time{}, fmt.Errorf("sync: Amp token exchange was forbidden; the response does not establish the cause (the server or an upstream proxy may have denied the request): %w", err)
 		}
 		return c, time.Time{}, err
 	}

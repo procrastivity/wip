@@ -298,6 +298,7 @@ func TestSyncAmpNamedLifecycle(t *testing.T) {
 			case "/api/amp/token":
 				if !linked.Load() {
 					w.WriteHeader(403)
+					_, _ = fmt.Fprint(w, `{"message":"Amp identity is not linked to a Wip account."}`)
 					return
 				}
 				token := fmt.Sprintf("synthetic-wip-secret-%d", exchanges.Add(1))
@@ -348,7 +349,7 @@ func TestSyncAmpNamedLifecycle(t *testing.T) {
 		return runInDir(t, dir, env, append([]string{"--json", "plumbing", "sync"}, args...)...)
 	}
 	login := []string{"login", "--auth", "amp", "--connection", "orb", "--server", server.URL, "--audience", "urn:wip:test"}
-	if r := command(login...); r.exitCode == 0 || !strings.Contains(r.stderr, "unlinked or revoked") || links.Load() != 0 {
+	if r := command(login...); r.exitCode == 0 || !strings.Contains(r.stderr, "not linked to a Wip account") || links.Load() != 0 {
 		t.Fatal("ordinary login must not silently initiate consent", r)
 	}
 	if r := command(append(login, "--link")...); r.exitCode != 0 || !strings.Contains(r.stderr, "ABCD1234") || strings.Contains(r.stdout+r.stderr, "synthetic-") {
@@ -506,6 +507,57 @@ func TestSyncAmpLogoutFencesActivePass(t *testing.T) {
 			}
 			if r := command("repos", "--connection", "orb"); r.exitCode != 0 || repoReads.Load() != 1 {
 				t.Fatal("new login cannot make independent progress", r)
+			}
+		})
+	}
+}
+
+func TestSyncAmpForbiddenDiagnostics(t *testing.T) {
+	testenv.SkipIfNoTCP(t)
+	for _, tc := range []struct {
+		name, body, cause string
+	}{
+		{"unlinked", `{"message":"Amp identity is not linked to a Wip account.","token":"synthetic-response-secret"}`, "Amp identity is not linked to a Wip account."},
+		{"revoked", `{"message":"Amp access has been revoked.","token":"synthetic-response-secret"}`, "Amp access has been revoked."},
+		// Cloud's unverified-email denial has no cause-specific message.
+		{"generic", `{"message":"Forbidden","token":"synthetic-response-secret"}`, ""},
+		{"empty", "", ""},
+		{"upstream", `<html>Cloudflare error 1010 browser_signature_banned synthetic-response-secret</html>`, ""},
+		{"unknown", `{"message":"synthetic-response-secret: access revoked; relink"}`, ""},
+		{"malformed", `{"message":"Amp access has been revoked.","token":"synthetic-response-secret"`, ""},
+		{"oversized", `{"message":"Amp access has been revoked.","token":"` + strings.Repeat("x", 4096) + `"}`, ""},
+		{"oversized-valid-prefix", `{"message":"Amp access has been revoked."}` + strings.Repeat(" ", 4096), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, home := newGitRepo(t, "amp-forbidden"), t.TempDir()
+			path, calls := fakeAmp(t)
+			env := append(syncConfigEnv(home), path, calls)
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.Method != "POST" || r.URL.Path != "/api/amp/token" {
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+			defer server.Close()
+			r := runInDir(t, dir, env, "--json", "plumbing", "sync", "login", "--connection", "orb", "--server", server.URL, "--auth", "amp", "--audience", "urn:wip:test")
+			if r.exitCode != 1 || requests.Load() != 1 || !strings.Contains(r.stderr, "HTTP 403 on /api/amp/token") {
+				t.Fatal("exchange refusal lost HTTP context or retried", r)
+			}
+			if tc.cause != "" {
+				if !strings.Contains(r.stderr, tc.cause) || !strings.Contains(r.stderr, "sync login --auth amp --link") {
+					t.Fatal("explicit cause lost browser-approval guidance", r)
+				}
+			} else if !strings.Contains(r.stderr, "does not establish the cause") || strings.Contains(r.stderr, "--link") || strings.Contains(r.stderr, "revoked") || strings.Contains(r.stderr, "unlinked") {
+				t.Fatal("ambiguous refusal asserted an account-link cause or repair", r)
+			}
+			if strings.Contains(r.stdout+r.stderr, "synthetic-") || strings.Contains(r.stdout+r.stderr, "browser_signature_banned") {
+				t.Fatal("response body or credentials leaked", r)
+			}
+			if _, err := os.Stat(syncCredentialFile(home)); !os.IsNotExist(err) {
+				t.Fatal("refusal saved a connection", err)
 			}
 		})
 	}

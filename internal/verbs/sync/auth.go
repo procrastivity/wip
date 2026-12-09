@@ -140,8 +140,9 @@ type apiClient struct {
 }
 
 type httpStatusError struct {
-	status int
-	path   string
+	status    int
+	path      string
+	ampDenial string
 }
 
 func (e *httpStatusError) Error() string { return fmt.Sprintf("sync: HTTP %d on %s", e.status, e.path) }
@@ -185,7 +186,23 @@ func (c apiClient) request(ctx context.Context, method, path string, input, outp
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &httpStatusError{status: resp.StatusCode, path: path}
+		status := &httpStatusError{status: resp.StatusCode, path: path}
+		if method == "POST" && path == "/api/amp/token" && resp.StatusCode == http.StatusForbidden {
+			// Only retain known Cloud causes, never arbitrary response text or
+			// decoder errors that could contain credentials. Larger or invalid
+			// responses remain ambiguous; this is not a token-response limit.
+			raw, err := io.ReadAll(io.LimitReader(resp.Body, 4097))
+			var denial struct {
+				Message string `json:"message"`
+			}
+			if err == nil && len(raw) <= 4096 && json.Unmarshal(raw, &denial) == nil {
+				switch denial.Message {
+				case "Amp identity is not linked to a Wip account.", "Amp access has been revoked.":
+					status.ampDenial = denial.Message
+				}
+			}
+		}
+		return status
 	}
 	if method == "DELETE" && strings.Contains(path, "/repos/") && resp.StatusCode != 204 {
 		return fmt.Errorf("sync: remote deletion response was not 204; outcome unconfirmed")
