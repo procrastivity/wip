@@ -544,7 +544,7 @@ func TestLaravelAmpConnections(t *testing.T) {
 	command(ca, false, "run")
 	command(ca, true, "login", "--auth", "amp", "--audience", "urn:wip:test:amp", "--server", server.URL, "--connection", "orb")
 	f.php(t, "tests/Support/exchange-fixture.php", "amp-revoke")
-	if out := command(ca, false, "run"); !strings.Contains(out, "unlinked or revoked") {
+	if out := command(ca, false, "run"); !strings.Contains(out, "Amp access has been revoked.") {
 		t.Fatal("account revocation failed to stop renewal", out)
 	}
 	if !ca.status(t).Paired {
