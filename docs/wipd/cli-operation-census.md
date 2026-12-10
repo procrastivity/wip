@@ -131,7 +131,7 @@ rows after read-only Git discovery.
 | `wip plumbing gate list` | `verbs/gate` read surface; **R\***. | Current Repo declarations; no semantic write. | **authority** read. |
 | `wip plumbing gate status` | `verbs/gate` read surface; **R\***. | Node plus own/enclosing declarations/completions; no write. | **authority** read. |
 | `wip plumbing gate declare` | `writesurface.DeclareGate` → `store.DeclareGate`; **M**. Runs gate-order guard and appends `gate.declared` with exemption snapshot. | Repo declarations, gate order, all sealed nodes at scale; writes Repo-wide config/projections. | **authority** by D120. |
-| `wip plumbing gate repair` | `writesurface.RepairGateExemption` → store config owner; **M**. Appends `gate.exemption-repaired`. | Incident-only safety checks over declaration/node history; writes exemption. | **authority** by D120. |
+| `wip plumbing gate repair` | `writesurface.RepairGateExemptions` → store config owner; **M**. Appends `gate.exemption-repaired`. | Incident-only safety checks over declaration/node history; writes exemption. | **authority** by D120. |
 | `wip plumbing gate close` | Current direct legacy CLI `writesurface.CloseGateWithEnvResult`; **M/X-read/F**. On a sealing transition with an associated live anonymous Batch, the legacy writer may append inline `batch.swept` (and historical receipts preserve that behavior). Target M6 authority `gate.close@v1` does not inline-sweep; its seal effects remain separate. | Current guard/write footprint: effective gate ownership/state, Done node, role actor; possible Batch aggregate write via legacy inline sweep; then the local post-seal path. | **split**: target authority gate mutation; any anonymous Batch sweep is a separate post-normal-claim-close authority operation initiated/retried/installed by the closing Environment. |
 | `wip plumbing gate dismiss` | Current direct legacy CLI `writesurface.DismissGateWithEnvResult`; **M/X-read/F**. On a sealing transition with an associated live anonymous Batch, the legacy writer may append inline `batch.swept` (and historical receipts preserve that behavior). Target M6 authority `gate.dismiss@v1` does not inline-sweep; its seal effects remain separate. | Current guard/write footprint: Done node, open gate, emergency reason, actor; possible Batch aggregate write via legacy inline sweep; then the local post-seal path. | **split**: target authority gate mutation; any anonymous Batch sweep is a separate post-normal-claim-close authority operation initiated/retried/installed by the closing Environment. |
 | `wip plumbing bind` | `writesurface.Bind`; **M**. Appends `reference.added`; projection can queue current aggregate state. No network. | Matter, reference set, push-level snapshot and shared-reference aggregate. | **authority**: references/aggregates may span Matters. |
@@ -219,8 +219,8 @@ Shared helpers intentionally account for several runnable commands.
 | `internal/verbs/dispatch/dispatch.go:44` | dispatch close |
 | `internal/verbs/doctor/doctor.go:45` | doctor |
 | `internal/verbs/gate/gate.go:315` | gate list/status/declare/repair shared opener |
-| `internal/verbs/gate/gate.go:413` | gate close |
-| `internal/verbs/gate/gate.go:491` | gate dismiss |
+| `internal/verbs/gate/gate.go:437` | gate close |
+| `internal/verbs/gate/gate.go:515` | gate dismiss |
 | `internal/verbs/init/init.go:37` | init |
 | `internal/verbs/label/label.go:33` | label |
 | `internal/verbs/lifecycle/lifecycle.go:59` | start/pause/resume/cancel shared opener |
@@ -254,13 +254,13 @@ name the normal drafts, not every projection side effect already noted above.
 | cursor | `internal/readsurface/next.go:325` `SetCursor` → `cursor.moved`; `:372` `ClearCursor` → `cursor.moved` |
 | render/dispatch | `internal/render/dispatch.go:62` open → `dispatch.opened`; `:94` close/supersede/reap → `dispatch.closed`; `internal/render/refresh.go:158` → `render.performed` |
 | tiers | `internal/tiers/adopt.go:57` → `repo.key-adopted`; `internal/tiers/init.go:82` existing Clone, missing Worktree → `worktree.attached` (known Worktree is reused without a commit); `:175` new tier attachment → `repo.attached`/`clone.attached`/`worktree.attached`; `internal/tiers/move.go:136` → `clone.relinked`; `internal/tiers/relabel.go:54` → `clone.labeled` |
-| evented config | `internal/store/config.go:172` `SetConfig` → `config.set`; `:300` `DeclareGate` → `gate.declared`; `:335` `RepairGateExemption` → `gate.exemption-repaired` |
+| evented config | `internal/store/config.go:172` `SetConfig` → `config.set`; `:300` `DeclareGate` → `gate.declared`; `:360` `RepairGateExemptions` → `gate.exemption-repaired` |
 | birth | `internal/writesurface/birth.go:41` Matter; `:79` Stage; `:115` Step |
 | amendment | `internal/writesurface/amendment.go:98` insert/rebalance; `:183` reorder; `:213` replace; `:238` remove |
 | content | `internal/writesurface/content.go:41` write-once; `:65` append finding |
 | dependencies | `internal/writesurface/depend.go:42` add; `:75` remove |
 | lifecycle | `internal/writesurface/lifecycle.go:97` start cascade; `:158` finish/cancel/pause/resume; on a sealing transition with an associated live anonymous Batch, the current direct legacy Matter-finish writer may append `batch.swept`. Target M6 authority finish does not inline-sweep. |
-| gates | `internal/writesurface/gate.go:231` dismiss; `:363` close; on a sealing transition with an associated live anonymous Batch, current direct legacy writers may append `batch.swept`. Target M6 authority gate mutations do not inline-sweep. |
+| gates | `internal/writesurface/gate.go:275` dismiss; `:407` close; on a sealing transition with an associated live anonymous Batch, current direct legacy writers may append `batch.swept`. Target M6 authority gate mutations do not inline-sweep. |
 | references | `internal/writesurface/bind.go:23` bind; `:49` unbind; `:71` rebind |
 | backlog | `internal/writesurface/backlog.go:50` add/optional auto-delegate; `:102` plan; `:126` decline; `:145` delegate; `:197` confirm tracker creation |
 | batches | `internal/writesurface/batch.go:36` named create; `:55` anonymous create; `:86` join; `:118` leave; `:154` dismiss |
