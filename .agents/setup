@@ -176,7 +176,7 @@ verify_dev_shell() {
       }
     done
     docker compose version >/dev/null
-    make lint orb-policy-test
+    make lint
   '
 }
 

@@ -25,7 +25,7 @@
           pname = "wip";
           inherit version;
           src = ./.;
-          vendorHash = "sha256-v/8x7fGlYxm6mrbkVEK/etVf1GncVsLknxlgWMbTGYk=";
+          vendorHash = "sha256-CUfpTI4IP+OWrKINKyFL6MVtMDh5m9CxoWf4iyIdjrs=";
 
           env.CGO_ENABLED = 0;
 
@@ -71,10 +71,6 @@
             git
             bash
             perl
-          ] ++ lib.optionals stdenv.isLinux [
-            iproute2
-            libcap
-            bubblewrap
           ];
 
           shellHook = ''
