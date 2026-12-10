@@ -83,7 +83,7 @@ func TestClonePrune_DetachesDeletedWorktreeAndReattachOnReuse(t *testing.T) {
 	if again := prune("--json"); len(again.Worktrees) != 0 {
 		t.Fatalf("second prune = %+v, want nothing", again)
 	}
-	if r := runIn(t, dir, dbEnv, "plumbing", "clone", "prune"); r.exitCode != 0 || !strings.Contains(r.stdout, "nothing to prune") {
+	if r := runIn(t, dir, dbEnv, "plumbing", "clone", "prune"); r.exitCode != 0 || !strings.Contains(r.stdout, "nothing to prune in clone ") || !strings.Contains(r.stdout, ": no deleted worktree is left to detach\n") {
 		t.Fatalf("human prune: exit=%d stdout=%q stderr=%q", r.exitCode, r.stdout, r.stderr)
 	}
 	if hasPrunable() {

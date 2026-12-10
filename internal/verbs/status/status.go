@@ -168,7 +168,7 @@ func gatherStatus(ctx context.Context, actor store.Actor, dir string, all bool) 
 		_ = s.Close()
 		return nil, err
 	}
-	attention, err := attentionByRepo(ctx, s.View, view, here, cursorNode, now)
+	attention, err := attentionByRepo(ctx, s.View, view, content, here, cursorNode, now)
 	if err != nil {
 		_ = s.Close()
 		return nil, err
@@ -272,11 +272,46 @@ type blockedJSON struct {
 	BlockedBy []nodeJSON `json:"blockedBy"`
 }
 
+// inProgressJSON is an in-progress node and who attends it: every worktree
+// whose attending attention row targets the node or a descendant, or whose
+// open Matter dispatch names it. Empty (never null) when nobody attends.
+type inProgressJSON struct {
+	nodeJSON
+	Attending []attendingJSON `json:"attending"`
+}
+
+type attendingJSON struct {
+	Location      string `json:"location"`
+	LocationLabel string `json:"locationLabel"`
+	Clone         string `json:"clone"`
+	Worktree      string `json:"worktree"`
+	Name          string `json:"name"`
+	Local         bool   `json:"local"`
+	Here          bool   `json:"here"`
+	// Class is the attention row's class (here, active, awaiting-gates);
+	// empty when only an open dispatch attends.
+	Class      store.AttentionClass `json:"class,omitempty"`
+	Dispatch   string               `json:"dispatch,omitempty"`
+	AgeSeconds *int64               `json:"ageSeconds,omitempty"`
+}
+
+func toAttendingJSON(list []attender) []attendingJSON {
+	out := make([]attendingJSON, 0, len(list))
+	for _, at := range list {
+		out = append(out, attendingJSON{
+			Location: at.Location.ID, LocationLabel: at.Location.Label, Clone: at.Clone,
+			Worktree: at.Worktree, Name: at.Name, Local: at.Local, Here: at.Here,
+			Class: at.Class, Dispatch: at.Dispatch, AgeSeconds: at.AgeSeconds,
+		})
+	}
+	return out
+}
+
 type contentJSON struct {
-	InProgress []nodeJSON     `json:"inProgress"`
-	Finished   []finishedJSON `json:"finished"`
-	Ready      []nodeJSON     `json:"ready"`
-	Blocked    []blockedJSON  `json:"blocked"`
+	InProgress []inProgressJSON `json:"inProgress"`
+	Finished   []finishedJSON   `json:"finished"`
+	Ready      []nodeJSON       `json:"ready"`
+	Blocked    []blockedJSON    `json:"blocked"`
 	// HiddenSealedMatters mirrors RepoContent.HiddenSealedMatters: sealed
 	// Matters the default (non `--all`) view hid for recency.
 	HiddenSealedMatters int `json:"hiddenSealedMatters,omitempty"`
@@ -297,14 +332,14 @@ func toNodeJSON(n store.Node, address string, cursorNode string) nodeJSON {
 	}
 }
 
-func toContentJSON(ctx context.Context, v store.View, c readsurface.RepoContent, cursorNode string) (contentJSON, error) {
+func toContentJSON(ctx context.Context, v store.View, c readsurface.RepoContent, a repoAttention, cursorNode string) (contentJSON, error) {
 	out := contentJSON{}
 	for _, n := range c.InProgress {
 		addr, _, err := readsurface.Address(ctx, v, n)
 		if err != nil {
 			return contentJSON{}, err
 		}
-		out.InProgress = append(out.InProgress, toNodeJSON(n, addr, cursorNode))
+		out.InProgress = append(out.InProgress, inProgressJSON{nodeJSON: toNodeJSON(n, addr, cursorNode), Attending: toAttendingJSON(a.Attending[n.ID])})
 	}
 	for _, f := range c.Finished {
 		addr, _, err := readsurface.Address(ctx, v, f.Node)
@@ -355,7 +390,7 @@ func toRepoJSON(ctx context.Context, v store.View, rs tiers.RepoStatus, content 
 		}
 		out.Clones = append(out.Clones, cj)
 	}
-	cj, err := toContentJSON(ctx, v, content[rs.Repo.ID], cursorNode)
+	cj, err := toContentJSON(ctx, v, content[rs.Repo.ID], attention[rs.Repo.ID], cursorNode)
 	if err != nil {
 		return repoJSON{}, err
 	}
@@ -443,11 +478,12 @@ func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.V
 	printed := false
 	cursorVisible := false
 	for _, sec := range []struct {
-		title string
-		nodes []store.Node
+		title  string
+		nodes  []store.Node
+		attend bool
 	}{
-		{"in progress", c.InProgress},
-		{"next to start", c.Ready},
+		{"in progress", c.InProgress, true},
+		{"next to start", c.Ready, false},
 	} {
 		if len(sec.nodes) == 0 {
 			continue
@@ -455,6 +491,9 @@ func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.V
 		lines, err := slimNodeLines(ctx, v, sec.nodes, cursorNode)
 		if err != nil {
 			return err
+		}
+		if sec.attend {
+			lines = withAttending(lines, sec.nodes, a)
 		}
 		if _, err := fmt.Fprintf(streams.Out, "\n%s:\n", sec.title); err != nil {
 			return err
@@ -588,7 +627,10 @@ func renderRepoFull(ctx context.Context, streams *iostreams.Streams, v store.Vie
 		title string
 		lines func() ([]string, error)
 	}{
-		{"in progress", func() ([]string, error) { return slimNodeLines(ctx, v, c.InProgress, cursorNode) }},
+		{"in progress", func() ([]string, error) {
+			lines, err := slimNodeLines(ctx, v, c.InProgress, cursorNode)
+			return withAttending(lines, c.InProgress, a), err
+		}},
 		{"finished", func() ([]string, error) {
 			lines, err := finishedLines(ctx, v, c.Finished, cursorNode)
 			if err != nil {
@@ -700,7 +742,10 @@ func renderRepo(ctx context.Context, streams *iostreams.Streams, v store.View, r
 		title string
 		lines func() ([]string, error)
 	}{
-		{"in progress", func() ([]string, error) { return nodeLines(ctx, v, c.InProgress, cursorNode) }},
+		{"in progress", func() ([]string, error) {
+			lines, err := nodeLines(ctx, v, c.InProgress, cursorNode)
+			return withAttending(lines, c.InProgress, a), err
+		}},
 		{"finished", func() ([]string, error) {
 			lines, err := finishedLines(ctx, v, c.Finished, cursorNode)
 			if err != nil {

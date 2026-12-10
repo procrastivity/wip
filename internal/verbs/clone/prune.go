@@ -226,7 +226,7 @@ func pruneCommand(streams *iostreams.Streams) *cobra.Command {
 			}
 
 			if len(res.Worktrees) == 0 {
-				_, err = fmt.Fprintf(streams.Out, "nothing to prune in clone %q: every recorded worktree is present in git\n", res.CloneLabel)
+				_, err = fmt.Fprintf(streams.Out, "nothing to prune in clone %q: no deleted worktree is left to detach\n", res.CloneLabel)
 				return err
 			}
 			for _, e := range res.Worktrees {
