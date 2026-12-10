@@ -1,6 +1,7 @@
 // Package clone implements the `wip plumbing clone` verb family: `list` (the
-// read-only companion `relink`/`label` act on) and `relink` (the accepted
-// half of doctor's move-detection offer).
+// read-only companion `relink`/`label` act on), `relink` (the accepted
+// half of doctor's move-detection offer) and `prune` (detach worktrees git no
+// longer has).
 package clone
 
 import (
@@ -25,7 +26,7 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 		Use:   "clone",
 		Short: "inspect and repair this host's known clones",
 	}
-	cmd.AddCommand(listCommand(streams), relinkCommand(streams))
+	cmd.AddCommand(listCommand(streams), relinkCommand(streams), pruneCommand(streams))
 	surface.Annotate(cmd, surface.Plumbing)
 	return cmd
 }

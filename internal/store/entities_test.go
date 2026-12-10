@@ -332,6 +332,8 @@ func TestTheMainWorktreeHasNoNameAndACloneHasOnlyOne(t *testing.T) {
 		"name":        nil,
 		"birth_event": birth.ID,
 		"last_event":  birth.ID,
+		// Never detached.
+		"detached_event": nil,
 	})
 
 	named := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
@@ -342,6 +344,8 @@ func TestTheMainWorktreeHasNoNameAndACloneHasOnlyOne(t *testing.T) {
 		"name":        "feature",
 		"birth_event": namedBirth.ID,
 		"last_event":  namedBirth.ID,
+		// Never detached.
+		"detached_event": nil,
 	})
 
 	err := h.commitError(func(_ context.Context, tx *Tx) ([]Draft, error) {

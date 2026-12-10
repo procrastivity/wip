@@ -182,3 +182,35 @@ dependency/gate/backlog/bind; `payload.kind` discrimination; tombstones vs.
 Canceled; the cycle check called, not reimplemented; the bind verb's P1
 inertness) is `schema`'s projection layer exercised as documented, with no
 divergence from either Brief.
+
+## Refresh gives a new dispatch's worktree attention (`attention-view`, 2026-12-10)
+
+Attention reports were written only on `cursor.moved`, and only
+`next --set` and `next --clear` move a cursor. A worktree that ran `refresh`
+and `start` but never `next --set` had no row, so live work was invisible.
+
+- **Only a bare refresh that opens a new dispatch writes.** A continuing
+  dispatch writes nothing. `refresh <locator>` never changes attention: it is
+  the read path for any Matter, sealed ones included, even when it opens a
+  dispatch.
+- **No cursor row: infer the Matter from the worktree name.** The dispatch
+  that refresh opens names no Matter, so there is nothing to copy. Refresh
+  sets the cursor to the Matter in this Repo whose locator equals the
+  worktree's git name, if that Matter is not done or canceled. Otherwise it
+  does nothing. The rule is one function (`worktreeMatter`), so it is easy to
+  change.
+- **A cursor: re-send its report** at the next revision with a fresh subject
+  (`Store.ReassertAttention`). This keeps long-running work inside the 7-day
+  age-out (see `docs/read-surface/decisions.md`).
+- **An explicit clear is respected.** `next --clear` leaves a cursor row with
+  no node. Refresh tells it apart from "never set" (`View.CursorRow`) and
+  writes nothing for it.
+- **A follow-up commit, not part of `dispatch.opened`.** A refresh is already
+  several commits; the attention write is one more, and each attention write
+  is atomic in itself. If it fails, attention is best effort: refresh keeps
+  the render result, prints `warning: attention not reported: <err>` on stderr
+  (`attentionError` in `--json`), and exits 0. The dispatch stays open; the
+  next refresh continues it and does not retry. The
+  check-then-set for an absent cursor can lose to a `next --set` in the same
+  worktree at the same instant. That race is accepted: it is one worktree and
+  advisory data.

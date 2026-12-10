@@ -37,6 +37,12 @@ add` for each decision the diff cannot show → `wip plumbing finish` → `wip p
 to see what's next, then `wip plumbing next --set` it or `wip plumbing next --clear` if it
 is genuinely undecided — surface the choice, never invent one.
 
+A bare `wip plumbing refresh` in a worktree named for a Matter sets the
+cursor to that Matter if the worktree never had one, when it opens a new
+dispatch. After a git worktree is
+deleted, run `wip plumbing clone prune` in its clone to detach it and clear
+its cursor; until then `wip doctor` reports `advisory.prunable-worktree`.
+
 ## Devin invocation
 
 In Devin, this skill is exposed as `/wip` for both user and model invocation.

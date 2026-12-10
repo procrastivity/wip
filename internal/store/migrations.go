@@ -63,6 +63,7 @@ var register = []migration{
 	{version: 16, name: "portable-work-snapshot", stmts: v16Statements()},
 	{version: 17, name: "advisory-ownership", stmts: v17Statements(), dataMigrate: initializeLocation},
 	{version: 18, name: "gate-adoption-preservation", stmts: v18Statements()},
+	{version: 19, name: "worktree-detach", stmts: v19Statements()},
 }
 
 // latestVersion is the highest migration this binary carries.

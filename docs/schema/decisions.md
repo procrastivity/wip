@@ -478,3 +478,35 @@ findings — stored since P1, visible nowhere — now render as
 `findings-<locator>.md` beside the Step Workplan files, under
 `model-session-plan/handoffs/stage-step-finding-read-surface-contract.md`.
 `matter.md` is unchanged.
+
+## v19: detached worktrees (`attention-view`, 2026-12-10)
+
+wip had no fact for a deleted git worktree: `worktrees` rows cannot be
+deleted, and nothing marked them gone. Their attention rows stayed forever.
+
+- **A tombstone column, not a delete.** v19 adds the nullable
+  `worktrees.detached_event TEXT REFERENCES events(id)`, the same shape as
+  `nodes.tombstone_event`. A row is detached when the column is set. Every
+  pre-v19 log has no detach, so NULL is already the folded value and the
+  projection version does not change.
+- **Two new tier types, both local only.** `worktree.detached` sets the
+  column; `worktree.reattached` clears it. Tier rows describe this host's
+  checkouts and are keyed by git paths, so no tier event is portable and a
+  peer has no row to fold them into. What a peer needs is that the attention
+  ended, and that already travels: prune clears the detached worktree's
+  cursor in the same commit, and that `cursor.moved` appends a portable
+  `attention.reported` with no node.
+- **Re-attach is its own type.** `worktree.attached` is a birth: it inserts,
+  and the `worktrees_born_by_event` trigger holds it to that. Reusing it for
+  a reused name would turn a birth into an upsert and give one type two
+  meanings in history. `wip init` in a git worktree that reuses a detached
+  name commits `worktree.reattached` on the same row, because `(clone, name)`
+  is the natural key.
+- **The main worktree is never detached**, and a row is detached at most
+  once between re-attaches; the projection refuses both.
+- **The projection does not refuse a cursor on a detached row.** Before
+  `wip init` runs in a reused name, verbs still resolve the detached row by
+  name and can set its cursor. Refusing would fail an unrelated write (a
+  refresh setting the cursor) with a store error. `clone prune` treats
+  "detached, cursor set, gone in git" as a candidate that only needs its
+  cursor cleared, so such a cursor does not stay.

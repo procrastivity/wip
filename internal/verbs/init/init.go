@@ -67,12 +67,13 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 					Worktree           string                 `json:"worktree"`
 					WorktreeName       string                 `json:"worktreeName,omitempty"`
 					AlreadyInitialized bool                   `json:"alreadyInitialized,omitempty"`
+					Reattached         bool                   `json:"reattached,omitempty"`
 					Onboarding         *sync.OnboardingResult `json:"onboarding,omitempty"`
 				}{
 					Repo: result.Repo.ID, RepoCreated: result.RepoCreated, RemoteURL: result.Repo.RemoteURL,
 					Clone: result.Clone.ID, CloneLabel: result.Clone.Label,
 					Worktree: result.Worktree.ID, WorktreeName: result.Worktree.Name,
-					AlreadyInitialized: result.AlreadyInitialized, Onboarding: onboarding,
+					AlreadyInitialized: result.AlreadyInitialized, Reattached: result.Reattached, Onboarding: onboarding,
 				}
 				b, marshalErr := json.Marshal(payload)
 				if marshalErr != nil {
@@ -85,6 +86,8 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 				} else {
 					_, err = fmt.Fprintf(streams.Out, "already initialized the main worktree as clone %q (repo %s)\n", result.Clone.Label, result.Repo.ID)
 				}
+			} else if result.Reattached {
+				_, err = fmt.Fprintf(streams.Out, "re-attached worktree %q to clone %q (repo %s)\n", result.Worktree.Name, result.Clone.Label, result.Repo.ID)
 			} else if result.Worktree.Name != "" {
 				// A linked worktree is attached to the Clone it belongs to; it
 				// does not become one. The main worktree is the Clone itself.

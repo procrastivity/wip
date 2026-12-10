@@ -495,28 +495,82 @@ func (s *Store) appendAttention(ctx context.Context, tx *sql.Tx, cursor Event) e
 	if err := decode(cursor, &p); err != nil {
 		return err
 	}
+	_, err := s.appendAttentionReport(ctx, tx, cursor.Actor, cursor.Repo, cursor.Clone, cursor.Worktree, p.Node)
+	return err
+}
+
+// appendAttentionReport appends one attention.reported for clone+worktree at
+// node, one revision past this location's highest report for that worktree.
+// Every report gets a fresh subject identity at write time: readers take the
+// report's age from that subject's ULID time, because occurred_at becomes
+// receipt time after sync.
+func (s *Store) appendAttentionReport(ctx context.Context, tx *sql.Tx, actor Actor, repo, clone, worktree, node string) (AttentionReport, error) {
 	v := View{q: tx, schemaVersion: s.version}
 	l, err := v.Location(ctx)
 	if err != nil {
-		return err
+		return AttentionReport{}, err
 	}
 	var rev int64
 	var name string
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision),0)+1 FROM attention_reports WHERE repo=? AND location=? AND clone=? AND worktree=?`, cursor.Repo, l.ID, cursor.Clone, cursor.Worktree).Scan(&rev); err != nil {
-		return err
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision),0)+1 FROM attention_reports WHERE repo=? AND location=? AND clone=? AND worktree=?`, repo, l.ID, clone, worktree).Scan(&rev); err != nil {
+		return AttentionReport{}, err
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(name,''),'main') FROM worktrees WHERE id=?`, cursor.Worktree).Scan(&name); err != nil {
-		return err
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(name,''),'main') FROM worktrees WHERE id=?`, worktree).Scan(&name); err != nil {
+		return AttentionReport{}, err
 	}
-	ev, err := s.stamp(Request{Actor: cursor.Actor, Env: Env{Repo: cursor.Repo}}, Draft{Type: TypeAttentionReported, Subject: s.NewID(), Payload: AttentionReport{Location: l, Clone: cursor.Clone, Worktree: cursor.Worktree, Name: name, Revision: rev, Node: p.Node}})
+	report := AttentionReport{Location: l, Clone: clone, Worktree: worktree, Name: name, Revision: rev, Node: node}
+	ev, err := s.stamp(Request{Actor: actor, Env: Env{Repo: repo}}, Draft{Type: TypeAttentionReported, Subject: s.NewID(), Payload: report})
 	if err != nil {
-		return err
+		return AttentionReport{}, err
 	}
 	ev.Causation, ev.Correlation = ev.ID, ev.ID
 	if err = appendEvent(ctx, tx, ev); err != nil {
-		return err
+		return AttentionReport{}, err
 	}
-	return applyEventVersion(ctx, tx, ev, s.version)
+	return report, applyEventVersion(ctx, tx, ev, s.version)
+}
+
+// ReassertAttention re-sends the attention report of req.Env's Clone +
+// Worktree for the cursor it already has: same node, next revision, and no
+// cursor.moved. A peer keeps the highest revision, so the re-send renews the
+// report's age without moving attention. ok is false, and nothing is
+// written, when the store predates v17 or no cursor is set there.
+func (s *Store) ReassertAttention(ctx context.Context, req Request) (AttentionReport, bool, error) {
+	if s.version < 17 {
+		return AttentionReport{}, false, nil
+	}
+	if !req.Actor.valid() {
+		return AttentionReport{}, false, fmt.Errorf("store: %q is not an actor; expected human, role:<name> or system:<source>", req.Actor)
+	}
+	if req.Env.Repo == "" || req.Env.Clone == "" || req.Env.Worktree == "" {
+		return AttentionReport{}, false, fmt.Errorf("store: re-sending attention needs a Repo, Clone and Worktree in the tier context")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AttentionReport{}, false, fmt.Errorf("store: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = s.loadFloorFrom(ctx, tx); err != nil {
+		return AttentionReport{}, false, err
+	}
+	// The same role-actor claim check Commit makes (MODEL §6).
+	if name, isRole := req.Actor.Role(); isRole {
+		if err = verifyRoleActor(ctx, tx, req.Env, string(name)); err != nil {
+			return AttentionReport{}, false, err
+		}
+	}
+	node, set, err := (View{q: tx, schemaVersion: s.version}).Cursor(ctx, req.Env.Clone, req.Env.Worktree)
+	if err != nil || !set {
+		return AttentionReport{}, false, err
+	}
+	report, err := s.appendAttentionReport(ctx, tx, req.Actor, req.Env.Repo, req.Env.Clone, req.Env.Worktree, node)
+	if err != nil {
+		return AttentionReport{}, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return AttentionReport{}, false, fmt.Errorf("store: commit: %w", err)
+	}
+	return report, true, nil
 }
 
 func classifyCoordination(ctx context.Context, v View, a ExperimentAction) (string, string, string, bool, error) {

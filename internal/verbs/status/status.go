@@ -49,9 +49,9 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 			defer func() { _ = d.s.Close() }()
 
 			if flags.JSON {
-				return renderJSON(cmd.Context(), streams, d.s.View, d.view, d.content, d.cursor)
+				return renderJSON(cmd.Context(), streams, d.s.View, d.view, d.content, d.attention, d.cursor)
 			}
-			return renderHuman(cmd.Context(), streams, d.s.View, d.view, d.content, d.cursor)
+			return renderHuman(cmd.Context(), streams, d.s.View, d.view, d.content, d.attention, d.cursor)
 		},
 	}
 	cmd.Flags().BoolVar(&all, "all", false, "show every finished node: expand sealed subtrees and include old sealed matters")
@@ -91,16 +91,16 @@ func PorcelainCommand(streams *iostreams.Streams) *cobra.Command {
 			defer func() { _ = d.s.Close() }()
 
 			if flags.JSON {
-				return renderJSON(cmd.Context(), streams, d.s.View, d.view, d.content, d.cursor)
+				return renderJSON(cmd.Context(), streams, d.s.View, d.view, d.content, d.attention, d.cursor)
 			}
 			if full {
-				return renderFull(cmd.Context(), streams, d.s.View, d.view, d.content, d.cursor)
+				return renderFull(cmd.Context(), streams, d.s.View, d.view, d.content, d.attention, d.cursor)
 			}
 			backlogCounts, err := activeBacklogCounts(cmd.Context(), d.s.View, d.view)
 			if err != nil {
 				return err
 			}
-			return renderDigest(cmd.Context(), streams, d.s.View, d.view, d.content, d.cursor, backlogCounts)
+			return renderDigest(cmd.Context(), streams, d.s.View, d.view, d.content, d.attention, d.cursor, backlogCounts)
 		},
 	}
 	cmd.Flags().BoolVar(&full, "full", false, "every section — finished and blocked too (human output; --json always emits the complete payload)")
@@ -123,14 +123,16 @@ func renderExperimentalWipdStatus(streams *iostreams.Streams, jsonMode bool, sta
 }
 
 // statusData is the gather step both members share: the tier-scoped view,
-// the per-repo founding-question content computed over it, the cursor node
-// to mark, and the open store the renderers still read through (Address is
-// a view query). Callers close s when the render returns.
+// the per-repo founding-question content computed over it, the per-repo
+// classified coordination, the cursor node to mark, and the open store the
+// renderers still read through (Address is a view query). Callers close s
+// when the render returns.
 type statusData struct {
-	s       *store.Store
-	view    tiers.StatusView
-	content map[string]readsurface.RepoContent
-	cursor  string
+	s         *store.Store
+	view      tiers.StatusView
+	content   map[string]readsurface.RepoContent
+	attention map[string]repoAttention
+	cursor    string
 }
 
 // gatherStatus collects everything either member renders. status carries
@@ -149,18 +151,29 @@ func gatherStatus(ctx context.Context, actor store.Actor, dir string, all bool) 
 		_ = s.Close()
 		return nil, err
 	}
+	now := clock()
 	var cursorNode string
+	here := hereContext{Scoped: !view.HostWide}
 	if cur, err := readsurface.ResolveCurrent(ctx, s, actor, dir); err == nil {
+		here.Clone, here.Worktree, here.Name = cur.Clone.ID, cur.Worktree.ID, cur.Worktree.Name
+		if here.Name == "" {
+			here.Name = "main"
+		}
 		if node, set, err := readsurface.Cursor(ctx, s.View, cur); err == nil && set {
 			cursorNode = node
 		}
 	}
-	content, err := contentByRepo(ctx, s, view, readsurface.ContentOptions{All: all, Cursor: cursorNode})
+	content, err := contentByRepo(ctx, s, view, readsurface.ContentOptions{All: all, Now: now, Cursor: cursorNode})
 	if err != nil {
 		_ = s.Close()
 		return nil, err
 	}
-	return &statusData{s: s, view: view, content: content, cursor: cursorNode}, nil
+	attention, err := attentionByRepo(ctx, s.View, view, content, here, cursorNode, now)
+	if err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return &statusData{s: s, view: view, content: content, attention: attention, cursor: cursorNode}, nil
 }
 
 // contentByRepo computes read-surface's founding-question content for every
@@ -259,11 +272,46 @@ type blockedJSON struct {
 	BlockedBy []nodeJSON `json:"blockedBy"`
 }
 
+// inProgressJSON is an in-progress node and who attends it: every worktree
+// whose attending attention row targets the node or a descendant, or whose
+// open Matter dispatch names it. Empty (never null) when nobody attends.
+type inProgressJSON struct {
+	nodeJSON
+	Attending []attendingJSON `json:"attending"`
+}
+
+type attendingJSON struct {
+	Location      string `json:"location"`
+	LocationLabel string `json:"locationLabel"`
+	Clone         string `json:"clone"`
+	Worktree      string `json:"worktree"`
+	Name          string `json:"name"`
+	Local         bool   `json:"local"`
+	Here          bool   `json:"here"`
+	// Class is the attention row's class (here, active, awaiting-gates);
+	// empty when only an open dispatch attends.
+	Class      store.AttentionClass `json:"class,omitempty"`
+	Dispatch   string               `json:"dispatch,omitempty"`
+	AgeSeconds *int64               `json:"ageSeconds,omitempty"`
+}
+
+func toAttendingJSON(list []attender) []attendingJSON {
+	out := make([]attendingJSON, 0, len(list))
+	for _, at := range list {
+		out = append(out, attendingJSON{
+			Location: at.Location.ID, LocationLabel: at.Location.Label, Clone: at.Clone,
+			Worktree: at.Worktree, Name: at.Name, Local: at.Local, Here: at.Here,
+			Class: at.Class, Dispatch: at.Dispatch, AgeSeconds: at.AgeSeconds,
+		})
+	}
+	return out
+}
+
 type contentJSON struct {
-	InProgress []nodeJSON     `json:"inProgress"`
-	Finished   []finishedJSON `json:"finished"`
-	Ready      []nodeJSON     `json:"ready"`
-	Blocked    []blockedJSON  `json:"blocked"`
+	InProgress []inProgressJSON `json:"inProgress"`
+	Finished   []finishedJSON   `json:"finished"`
+	Ready      []nodeJSON       `json:"ready"`
+	Blocked    []blockedJSON    `json:"blocked"`
 	// HiddenSealedMatters mirrors RepoContent.HiddenSealedMatters: sealed
 	// Matters the default (non `--all`) view hid for recency.
 	HiddenSealedMatters int `json:"hiddenSealedMatters,omitempty"`
@@ -284,14 +332,14 @@ func toNodeJSON(n store.Node, address string, cursorNode string) nodeJSON {
 	}
 }
 
-func toContentJSON(ctx context.Context, v store.View, c readsurface.RepoContent, cursorNode string) (contentJSON, error) {
+func toContentJSON(ctx context.Context, v store.View, c readsurface.RepoContent, a repoAttention, cursorNode string) (contentJSON, error) {
 	out := contentJSON{}
 	for _, n := range c.InProgress {
 		addr, _, err := readsurface.Address(ctx, v, n)
 		if err != nil {
 			return contentJSON{}, err
 		}
-		out.InProgress = append(out.InProgress, toNodeJSON(n, addr, cursorNode))
+		out.InProgress = append(out.InProgress, inProgressJSON{nodeJSON: toNodeJSON(n, addr, cursorNode), Attending: toAttendingJSON(a.Attending[n.ID])})
 	}
 	for _, f := range c.Finished {
 		addr, _, err := readsurface.Address(ctx, v, f.Node)
@@ -333,7 +381,7 @@ func toContentJSON(ctx context.Context, v store.View, c readsurface.RepoContent,
 	return out, nil
 }
 
-func toRepoJSON(ctx context.Context, v store.View, rs tiers.RepoStatus, content map[string]readsurface.RepoContent, cursorNode string) (repoJSON, error) {
+func toRepoJSON(ctx context.Context, v store.View, rs tiers.RepoStatus, content map[string]readsurface.RepoContent, attention map[string]repoAttention, cursorNode string) (repoJSON, error) {
 	out := repoJSON{ID: rs.Repo.ID, Header: tiers.RepoHeader(rs.Repo)}
 	for _, c := range rs.Clones {
 		cj := cloneJSON{ID: c.Clone.ID, Label: c.Clone.Label, Current: c.Current}
@@ -342,23 +390,20 @@ func toRepoJSON(ctx context.Context, v store.View, rs tiers.RepoStatus, content 
 		}
 		out.Clones = append(out.Clones, cj)
 	}
-	cj, err := toContentJSON(ctx, v, content[rs.Repo.ID], cursorNode)
+	cj, err := toContentJSON(ctx, v, content[rs.Repo.ID], attention[rs.Repo.ID], cursorNode)
 	if err != nil {
 		return repoJSON{}, err
 	}
 	out.Content = cj
-	out.Coordination, err = v.Coordination(ctx, rs.Repo.ID)
-	if err != nil {
-		return repoJSON{}, err
-	}
+	out.Coordination = attention[rs.Repo.ID].Coordination
 	return out, nil
 }
 
-func renderJSON(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, cursorNode string) error {
+func renderJSON(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, attention map[string]repoAttention, cursorNode string) error {
 	if view.HostWide {
 		repos := make([]repoJSON, 0, len(view.Repos))
 		for _, rs := range view.Repos {
-			rj, err := toRepoJSON(ctx, v, rs, content, cursorNode)
+			rj, err := toRepoJSON(ctx, v, rs, content, attention, cursorNode)
 			if err != nil {
 				return err
 			}
@@ -374,7 +419,7 @@ func renderJSON(ctx context.Context, streams *iostreams.Streams, v store.View, v
 		_, err = fmt.Fprintln(streams.Out, string(b))
 		return err
 	}
-	rj, err := toRepoJSON(ctx, v, view.Repo, content, cursorNode)
+	rj, err := toRepoJSON(ctx, v, view.Repo, content, attention, cursorNode)
 	if err != nil {
 		return err
 	}
@@ -397,9 +442,10 @@ func renderJSON(ctx context.Context, streams *iostreams.Streams, v store.View, v
 // human checks — what is in progress, what is next, and what is waiting.
 // Rows carry no lifecycle word (the section header already states it);
 // detailed finished and blocked sections never list, while actionable waits
-// are grouped by Matter. Footers count elided finished history and any
-// active backlog, each pointing at its own full human view.
-func renderDigest(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, cursorNode string, backlogCounts map[string]int) error {
+// are grouped by Matter. Footers count elided finished history, hidden
+// attention reports and any active backlog, each pointing at its own full
+// human view.
+func renderDigest(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, attention map[string]repoAttention, cursorNode string, backlogCounts map[string]int) error {
 	if view.HostWide {
 		if len(view.Repos) == 0 {
 			_, err := fmt.Fprintln(streams.Out, "no repos known to wip on this host — run `wip init` in a clone")
@@ -411,31 +457,33 @@ func renderDigest(ctx context.Context, streams *iostreams.Streams, v store.View,
 					return err
 				}
 			}
-			if err := renderRepoDigest(ctx, streams, v, rs, content[rs.Repo.ID], cursorNode, backlogCounts[rs.Repo.ID]); err != nil {
+			if err := renderRepoDigest(ctx, streams, v, rs, content[rs.Repo.ID], attention[rs.Repo.ID], cursorNode, backlogCounts[rs.Repo.ID]); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return renderRepoDigest(ctx, streams, v, view.Repo, content[view.Repo.Repo.ID], cursorNode, backlogCounts[view.Repo.Repo.ID])
+	return renderRepoDigest(ctx, streams, v, view.Repo, content[view.Repo.Repo.ID], attention[view.Repo.Repo.ID], cursorNode, backlogCounts[view.Repo.Repo.ID])
 }
 
-func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, cursorNode string, backlogCount int) error {
+func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, a repoAttention, cursorNode string, backlogCount int) error {
 	if _, err := fmt.Fprintln(streams.Out, tiers.RepoHeader(rs.Repo)); err != nil {
 		return err
 	}
-	if err := renderCoordination(ctx, streams, v, rs.Repo.ID, cursorNode); err != nil {
+	hiddenAttention, err := renderCoordination(streams, a, false)
+	if err != nil {
 		return err
 	}
 
 	printed := false
 	cursorVisible := false
 	for _, sec := range []struct {
-		title string
-		nodes []store.Node
+		title  string
+		nodes  []store.Node
+		attend bool
 	}{
-		{"in progress", c.InProgress},
-		{"next to start", c.Ready},
+		{"in progress", c.InProgress, true},
+		{"next to start", c.Ready, false},
 	} {
 		if len(sec.nodes) == 0 {
 			continue
@@ -443,6 +491,9 @@ func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.V
 		lines, err := slimNodeLines(ctx, v, sec.nodes, cursorNode)
 		if err != nil {
 			return err
+		}
+		if sec.attend {
+			lines = withAttending(lines, sec.nodes, a)
 		}
 		if _, err := fmt.Fprintf(streams.Out, "\n%s:\n", sec.title); err != nil {
 			return err
@@ -521,6 +572,9 @@ func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.V
 	if n := len(c.Finished) + c.HiddenSealedMatters; n > 0 {
 		elided = append(elided, fmt.Sprintf("%d finished", n))
 	}
+	if hiddenAttention != "" {
+		elided = append(elided, hiddenAttention)
+	}
 	var footers []string
 	if len(elided) > 0 {
 		footers = append(footers, fmt.Sprintf("… %s — wip status --full", strings.Join(elided, " · ")))
@@ -540,7 +594,7 @@ func renderRepoDigest(ctx context.Context, streams *iostreams.Streams, v store.V
 // human-sized — the plumbing member's section set and collapsing rules,
 // minus the clone/worktree enumeration and the lifecycle words the section
 // headers already carry.
-func renderFull(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, cursorNode string) error {
+func renderFull(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, attention map[string]repoAttention, cursorNode string) error {
 	if view.HostWide {
 		if len(view.Repos) == 0 {
 			_, err := fmt.Fprintln(streams.Out, "no repos known to wip on this host — run `wip init` in a clone")
@@ -552,20 +606,20 @@ func renderFull(ctx context.Context, streams *iostreams.Streams, v store.View, v
 					return err
 				}
 			}
-			if err := renderRepoFull(ctx, streams, v, rs, content[rs.Repo.ID], cursorNode); err != nil {
+			if err := renderRepoFull(ctx, streams, v, rs, content[rs.Repo.ID], attention[rs.Repo.ID], cursorNode); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return renderRepoFull(ctx, streams, v, view.Repo, content[view.Repo.Repo.ID], cursorNode)
+	return renderRepoFull(ctx, streams, v, view.Repo, content[view.Repo.Repo.ID], attention[view.Repo.Repo.ID], cursorNode)
 }
 
-func renderRepoFull(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, cursorNode string) error {
+func renderRepoFull(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, a repoAttention, cursorNode string) error {
 	if _, err := fmt.Fprintln(streams.Out, tiers.RepoHeader(rs.Repo)); err != nil {
 		return err
 	}
-	if err := renderCoordination(ctx, streams, v, rs.Repo.ID, cursorNode); err != nil {
+	if _, err := renderCoordination(streams, a, true); err != nil {
 		return err
 	}
 
@@ -573,7 +627,10 @@ func renderRepoFull(ctx context.Context, streams *iostreams.Streams, v store.Vie
 		title string
 		lines func() ([]string, error)
 	}{
-		{"in progress", func() ([]string, error) { return slimNodeLines(ctx, v, c.InProgress, cursorNode) }},
+		{"in progress", func() ([]string, error) {
+			lines, err := slimNodeLines(ctx, v, c.InProgress, cursorNode)
+			return withAttending(lines, c.InProgress, a), err
+		}},
 		{"finished", func() ([]string, error) {
 			lines, err := finishedLines(ctx, v, c.Finished, cursorNode)
 			if err != nil {
@@ -634,7 +691,7 @@ func hiddenSealedLine(n int) string {
 // Plumbing-member human rendering
 // ---------------------------------------------------------------------------
 
-func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, cursorNode string) error {
+func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, view tiers.StatusView, content map[string]readsurface.RepoContent, attention map[string]repoAttention, cursorNode string) error {
 	if view.HostWide {
 		if len(view.Repos) == 0 {
 			_, err := fmt.Fprintln(streams.Out, "no repos known to wip on this host — run `wip init` in a clone")
@@ -646,20 +703,20 @@ func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, 
 					return err
 				}
 			}
-			if err := renderRepo(ctx, streams, v, rs, content[rs.Repo.ID], cursorNode); err != nil {
+			if err := renderRepo(ctx, streams, v, rs, content[rs.Repo.ID], attention[rs.Repo.ID], cursorNode); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	return renderRepo(ctx, streams, v, view.Repo, content[view.Repo.Repo.ID], cursorNode)
+	return renderRepo(ctx, streams, v, view.Repo, content[view.Repo.Repo.ID], attention[view.Repo.Repo.ID], cursorNode)
 }
 
-func renderRepo(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, cursorNode string) error {
+func renderRepo(ctx context.Context, streams *iostreams.Streams, v store.View, rs tiers.RepoStatus, c readsurface.RepoContent, a repoAttention, cursorNode string) error {
 	if _, err := fmt.Fprintln(streams.Out, tiers.RepoHeader(rs.Repo)); err != nil {
 		return err
 	}
-	if err := renderCoordination(ctx, streams, v, rs.Repo.ID, cursorNode); err != nil {
+	if _, err := renderCoordination(streams, a, true); err != nil {
 		return err
 	}
 	for _, cl := range rs.Clones {
@@ -685,7 +742,10 @@ func renderRepo(ctx context.Context, streams *iostreams.Streams, v store.View, r
 		title string
 		lines func() ([]string, error)
 	}{
-		{"in progress", func() ([]string, error) { return nodeLines(ctx, v, c.InProgress, cursorNode) }},
+		{"in progress", func() ([]string, error) {
+			lines, err := nodeLines(ctx, v, c.InProgress, cursorNode)
+			return withAttending(lines, c.InProgress, a), err
+		}},
 		{"finished", func() ([]string, error) {
 			lines, err := finishedLines(ctx, v, c.Finished, cursorNode)
 			if err != nil {

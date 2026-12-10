@@ -23,6 +23,7 @@ import (
 	"github.com/procrastivity/wip/internal/store"
 	"github.com/procrastivity/wip/internal/surface"
 	"github.com/procrastivity/wip/internal/tiers"
+	clonecmd "github.com/procrastivity/wip/internal/verbs/clone"
 	"github.com/procrastivity/wip/internal/wiperr"
 )
 
@@ -79,6 +80,12 @@ func Command(streams *iostreams.Streams, build buildinfo.Info, root *cobra.Comma
 				guards.CheckCycles,
 				guards.CheckGateOrder,
 				trackedwip.CheckTrackedWipDir,
+				func(ctx context.Context, s *store.Store, _ string) ([]guards.Finding, error) {
+					if !report.Known {
+						return nil, nil
+					}
+					return clonecmd.PrunableFindings(ctx, s.View, report.Clone)
+				},
 			)
 			if err != nil {
 				return err

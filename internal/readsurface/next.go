@@ -380,3 +380,21 @@ func clearCursor(ctx context.Context, s *store.Store, actor store.Actor, cur Cur
 	}
 	return node, nil
 }
+
+// SetCursorIfAbsent moves the cursor for cur's Clone + Worktree to node only
+// when this worktree has no cursor row at all (never set), and reports whether
+// it moved it. A row with an empty node is an explicit `next --clear`: it
+// counts as present and is left alone. It writes through setCursor — the same
+// cursor.moved commit `wip plumbing next --set` makes — so the store appends
+// the attention report in that commit. A set or cleared cursor is never
+// replaced: refresh may give attention a place, but never moves attention
+// someone already placed or removed.
+func SetCursorIfAbsent(ctx context.Context, s *store.Store, actor store.Actor, cur Current, node string) (bool, error) {
+	if _, exists, err := s.CursorRow(ctx, cur.Clone.ID, cur.Worktree.ID); err != nil || exists {
+		return false, err
+	}
+	if _, err := setCursor(ctx, s, actor, cur, node); err != nil {
+		return false, err
+	}
+	return true, nil
+}

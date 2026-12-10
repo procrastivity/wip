@@ -239,3 +239,47 @@ rather than the all-Matters case vocabulary's own example happened to use;
 `schema`'s own taxonomy already required this) and `payload.previous`
 recording the prior target — is exercised as documented, with no divergence
 from either Brief.
+
+## Attention classes and the 7-day age-out (`attention-view`, 2026-12-10)
+
+`status` printed one `Reported attention` row for every worktree that ever
+moved a cursor. Rows never leave (`attention_reports` refuses deletes), so the
+block filled with cleared cursors and deleted worktrees and hid the one live
+row. The fix keeps every stored row and decides what to show at read time.
+
+- **Classes are derived, never stored.** `store.CoordinationFor` gives each
+  row one class from its State, its location, the caller's clone and
+  worktree, a clock and a gone-worktree set. The first rule that matches
+  wins: `here`, `ended`, `unresolved`, `gone`, `stale`, `awaiting-gates`,
+  `active`. Ended and unresolved come before gone and stale because they
+  need neither git nor a clock. Gone comes before stale because a deleted
+  worktree is a fact and age is a guess; a gone row with unfinished work is a
+  warning, and stale would hide it. `Coordination` stays as the zero-option
+  wrapper: no row is here, gone or stale.
+- **Age-out is 7 days, at read time** (`AttentionStaleAfter`, strictly
+  greater). A newer report from the same worktree replaces the row and
+  resets the age, so new activity shows again. Nothing is written when a row
+  ages out.
+- **Report time is the ULID time of the report event's subject**, not
+  `occurred_at`. A report that arrives from a peer is applied as a new local
+  event whose `occurred_at` is the time it arrived, so a 30-day-old report
+  would look new. The subject is minted once, when the report is written,
+  and is copied unchanged on sync. Every writer of `attention.reported` must
+  mint a fresh subject; a reused one gives a wrong, older time.
+- **`awaiting-gates` is a new State.** A Done node that is not sealed used to
+  report `reported`, the same as live work. It now reports `awaiting-gates`
+  with its pending gates. `reported` means planned or in progress only. In
+  `status --json` this is a changed value under an existing key.
+- **`status` stays read-only (D67).** Liveness is `git worktree list`, read
+  per local Clone (`tiers.GoneWorktrees`). When git cannot answer, no row is
+  gone. Host-wide `status` runs no git. The write that records a deletion is
+  `wip plumbing clone prune` (see `docs/schema/decisions.md`, "v19").
+- **The default view attaches attention to work.** Each top-level
+  in-progress line names who attends it (`here`, `active` or
+  `awaiting-gates` rows on it or a descendant, open Matter dispatches on
+  this host). A row on such a line leaves the `Reported attention` block.
+  Ended, stale and unresolved rows are counted in the digest footer, which points at `--full`; a
+  gone row is a warning.
+  An ended row of a detached worktree is not counted: prune already dealt
+  with it, and counting it would grow the footer forever. `--full` and JSON
+  keep every row.

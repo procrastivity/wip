@@ -121,3 +121,29 @@ tiers_e2e_test.go` covers the CLI wiring — exit codes and `--json` envelopes
 — through the actual built binary, the same pattern `chassis`'s own
 `e2e_test.go` established. `go build ./...`, `go vet ./...`, and `go test
 ./...` are clean.
+
+## Worktree liveness and `clone prune` (`attention-view`, 2026-12-10)
+
+- **Liveness is read from git, per Clone** (`tiers.GoneWorktrees`). A
+  recorded linked worktree is gone when `git worktree list` no longer lists
+  it or lists it as prunable. A locked worktree whose directory is offline
+  stays live: git keeps it on purpose.
+- **Names use `CurrentWorktreeName`'s basis**, the basename of the
+  worktree's own git dir, not of its path. git names `x/feat` and `y/feat`
+  `feat` and `feat1`; comparing path basenames would mark the wrong one gone.
+- **Unknown is not "all gone".** A missing git-common-dir or a git failure
+  gives `Known=false`, and callers then treat no worktree as gone. Only store
+  errors and a canceled context are errors.
+- **Only this host's Clones are checked.** The `clones` table has no
+  location column, and the same path can exist on two hosts, so `status`
+  checks only Clones named by its own location's rows or by an open dispatch.
+- **`wip plumbing clone prune` is the write**, and it mirrors
+  `git worktree prune`: it detaches the current Clone's gone linked worktrees
+  and clears their cursors in one commit. It refuses when liveness is
+  unknown, never touches the main worktree, and is idempotent. `--dry-run`
+  writes nothing. `wip doctor` reports `advisory.prunable-worktree` for each
+  worktree prune would change, and nothing when liveness is unknown.
+- **`wip init` re-attaches.** When git re-creates a worktree with a detached
+  name, `init` re-attaches the same row (`worktree.reattached`) instead of
+  birthing a second one. Storage and event types: `docs/schema/decisions.md`,
+  "v19".

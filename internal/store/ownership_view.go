@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // ClaimPerson is service-qualified authenticated attribution, not a payload name.
@@ -129,13 +130,56 @@ func (v View) MatterCoordination(ctx context.Context, matter string) (MatterCoor
 	return out, rows.Err()
 }
 
+// AttentionClass is the read-time disposition of one attention report row.
+// It is derived on every read from the row's State, its location, the caller's
+// worktree, an optional liveness set and a caller-supplied clock. Nothing
+// stores it.
+type AttentionClass string
+
+const (
+	// AttentionHere is the caller's own worktree on this store's location.
+	AttentionHere AttentionClass = "here"
+	// AttentionActive points at a live (planned or in-progress) node.
+	AttentionActive AttentionClass = "active"
+	// AttentionAwaitingGates points at a Done node that is not sealed yet.
+	AttentionAwaitingGates AttentionClass = "awaiting-gates"
+	// AttentionEnded is a cleared cursor or a sealed, canceled or removed node.
+	AttentionEnded AttentionClass = "ended"
+	// AttentionUnresolved points at a node this store does not know in the Repo.
+	AttentionUnresolved AttentionClass = "unresolved"
+	// AttentionStale is a report older than AttentionStaleAfter.
+	AttentionStale AttentionClass = "stale"
+	// AttentionGone is a local worktree that git no longer has.
+	AttentionGone AttentionClass = "gone"
+)
+
+// AttentionStaleAfter is the read-time age-out of a report. A newer report
+// from the same worktree replaces the row and resets the age.
+const AttentionStaleAfter = 7 * 24 * time.Hour
+
+// PendingGate names one unsatisfied gate requirement of an awaiting-gates row.
+type PendingGate struct {
+	Gate         string           `json:"gate"`
+	Scale        Scale            `json:"scale"`
+	Node         string           `json:"node"`
+	Locator      string           `json:"locator"`
+	Relationship GateRelationship `json:"relationship"`
+}
+
 // ReportedAttentionDetail distinguishes ended targets and receipt from activity.
 type ReportedAttentionDetail struct {
 	AttentionReport
-	State      string        `json:"state"`
-	Matter     string        `json:"matter,omitempty"`
-	ReceivedAt string        `json:"received_at,omitempty"`
-	People     []ClaimPerson `json:"people"`
+	State        string         `json:"state"`
+	Matter       string         `json:"matter,omitempty"`
+	ReceivedAt   string         `json:"received_at,omitempty"`
+	People       []ClaimPerson  `json:"people"`
+	ReportedAt   time.Time      `json:"reported_at"`
+	AgeSeconds   *int64         `json:"age_seconds,omitempty"`
+	Local        bool           `json:"local"`
+	Here         bool           `json:"here"`
+	Gone         bool           `json:"gone"`
+	Class        AttentionClass `json:"class"`
+	PendingGates []PendingGate  `json:"pending_gates,omitempty"`
 }
 
 // RepoCoordination aggregates ownership and plural, source-qualified reports.
@@ -144,8 +188,68 @@ type RepoCoordination struct {
 	ReportedAttention []ReportedAttentionDetail `json:"reported_attention"`
 }
 
+// CoordinationOptions carries the caller's context for attention classes.
+// Every field is optional. Clone and Worktree identify the caller's current
+// worktree (empty: no row is here). Now is the read clock (zero: no age and
+// no stale class). Gone holds worktree IDs that git no longer has; only rows
+// from this store's location consult it.
+type CoordinationOptions struct {
+	Clone    string
+	Worktree string
+	Now      time.Time
+	Gone     map[string]bool
+}
+
+// ClassifyAttention returns the class of one row. It is pure. The first
+// matching rule wins:
+//
+//  1. here: the caller's own worktree, whatever else is true.
+//  2. ended: State cleared, sealed, canceled or removed.
+//  3. unresolved: State unresolved, or any State this function does not know.
+//  4. gone: a local row whose worktree git no longer has.
+//  5. stale: ReportedAt is more than AttentionStaleAfter before now (never
+//     when now is zero).
+//  6. awaiting-gates: State awaiting-gates.
+//  7. active: State reported.
+//
+// Ended and unresolved come before gone and stale because they do not depend
+// on the clock or on git. Gone comes before stale because a deleted worktree
+// is a fact and age is a heuristic; a gone row with an unfinished node is a
+// warning, which stale would hide.
+func ClassifyAttention(d ReportedAttentionDetail, now time.Time) AttentionClass {
+	if d.Here {
+		return AttentionHere
+	}
+	var base AttentionClass
+	switch d.State {
+	case "cleared", "sealed", "canceled", "removed":
+		return AttentionEnded
+	case "awaiting-gates":
+		base = AttentionAwaitingGates
+	case "reported":
+		base = AttentionActive
+	default:
+		return AttentionUnresolved
+	}
+	if d.Local && d.Gone {
+		return AttentionGone
+	}
+	if !now.IsZero() && now.Sub(d.ReportedAt) > AttentionStaleAfter {
+		return AttentionStale
+	}
+	return base
+}
+
 // Coordination returns advisory Repo state without changing local cursors.
+// It is CoordinationFor with no caller context: no row is here or gone, and
+// no row has an age or is stale.
 func (v View) Coordination(ctx context.Context, repo string) (RepoCoordination, error) {
+	return v.CoordinationFor(ctx, repo, CoordinationOptions{})
+}
+
+// CoordinationFor returns advisory Repo state and classifies each attention
+// row against the caller's worktree, liveness set and clock. It writes nothing.
+func (v View) CoordinationFor(ctx context.Context, repo string, opts CoordinationOptions) (RepoCoordination, error) {
 	out := RepoCoordination{Matters: []MatterCoordination{}, ReportedAttention: []ReportedAttentionDetail{}}
 	if v.schemaVersion < 17 {
 		return out, nil
@@ -179,8 +283,22 @@ func (v View) Coordination(ctx context.Context, repo string) (RepoCoordination, 
 	if err != nil {
 		return out, err
 	}
+	loc, err := v.Location(ctx)
+	if err != nil {
+		return out, err
+	}
 	for _, r := range reports {
 		d := ReportedAttentionDetail{AttentionReport: r, State: "cleared", People: []ClaimPerson{}}
+		d.Local = r.Location.ID == loc.ID
+		d.Here = d.Local && opts.Clone != "" && opts.Worktree != "" && r.Clone == opts.Clone && r.Worktree == opts.Worktree
+		d.Gone = d.Local && opts.Gone[r.Worktree]
+		if d.ReportedAt, err = v.attentionReportedAt(ctx, repo, r); err != nil {
+			return out, err
+		}
+		if !opts.Now.IsZero() {
+			age := max(int64(opts.Now.Sub(d.ReportedAt)/time.Second), 0)
+			d.AgeSeconds = &age
+		}
 		people, err := v.q.QueryContext(ctx, `SELECT a.service,a.account FROM ownership_attribution a JOIN events e ON e.subject=a.claim JOIN attention_reports r ON r.event=e.id AND r.repo=a.repo WHERE r.repo=? AND r.location=? AND r.clone=? AND r.worktree=? ORDER BY a.service`, repo, r.Location.ID, r.Clone, r.Worktree)
 		if err != nil {
 			return out, err
@@ -233,13 +351,39 @@ func (v View) Coordination(ctx context.Context, repo string) (RepoCoordination, 
 					}
 					if c.Sealed {
 						d.State = "sealed"
+					} else if n.Lifecycle == Done {
+						d.State = "awaiting-gates"
+						for _, g := range c.Pending {
+							d.PendingGates = append(d.PendingGates, PendingGate{Gate: g.Gate, Scale: g.Scale, Node: g.Subject.ID, Locator: g.Subject.Locator, Relationship: g.Relationship})
+						}
 					}
 				}
 			}
 		}
+		d.Class = ClassifyAttention(d, opts.Now)
 		out.ReportedAttention = append(out.ReportedAttention, d)
 	}
 	return out, nil
+}
+
+// attentionReportedAt is when the row's report was made, not when this store
+// received it. Every attention.reported event mints a fresh subject at write
+// time, and integration copies the subject unchanged, so the subject's own
+// timestamp is the original report time on every store. A local effect
+// event's occurred_at is the integration time instead.
+func (v View) attentionReportedAt(ctx context.Context, repo string, r AttentionReport) (time.Time, error) {
+	var subject, occurred string
+	if err := v.q.QueryRowContext(ctx, `SELECT e.subject,e.occurred_at FROM attention_reports a JOIN events e ON e.id=a.event WHERE a.repo=? AND a.location=? AND a.clone=? AND a.worktree=?`, repo, r.Location.ID, r.Clone, r.Worktree).Scan(&subject, &occurred); err != nil {
+		return time.Time{}, err
+	}
+	if at, err := timeOfID(subject); err == nil {
+		return at, nil
+	}
+	at, err := time.Parse(timestampLayout, occurred)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("store: attention report %s carries an unreadable timestamp %q: %w", subject, occurred, err)
+	}
+	return at.UTC(), nil
 }
 
 // Display names the person before location and disambiguates duplicate labels.

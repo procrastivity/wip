@@ -163,6 +163,10 @@ func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion 
 		return relinkClone(ctx, tx, ev)
 	case TypeCloneLabeled:
 		return labelClone(ctx, tx, ev)
+	case TypeWorktreeDetached:
+		return detachWorktree(ctx, tx, ev)
+	case TypeWorktreeReattached:
+		return reattachWorktree(ctx, tx, ev)
 
 	// ---- cursor ----------------------------------------------------------
 	case TypeCursorMoved:
