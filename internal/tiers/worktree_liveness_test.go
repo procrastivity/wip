@@ -375,3 +375,120 @@ func TestGoneWorktrees_GitWithoutDashZIsUnknown(t *testing.T) {
 		t.Errorf("Reason = %q, want it to name git 2.36", l.Reason)
 	}
 }
+
+// A common dir that fails git's repository check (HEAD truncated by a
+// crash, refs/ gone) must not let git search upward: a parent repository
+// (a dotfiles repo at $HOME) would answer instead, list none of this
+// Clone's worktrees, and every linked worktree would look gone.
+func TestGoneWorktrees_DamagedCommonDirDoesNotWalkUp(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		damage func(t *testing.T, f livenessFixture)
+	}{
+		{"truncated HEAD", func(t *testing.T, f livenessFixture) {
+			if err := os.WriteFile(filepath.Join(f.clone.GitCommonDir, "HEAD"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"missing refs dir", func(t *testing.T, f livenessFixture) {
+			run(t, f.main, "pack-refs", "--all")
+			if err := os.RemoveAll(filepath.Join(f.clone.GitCommonDir, "refs")); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLivenessFixture(t, "widget-a", "widget-b")
+			run(t, filepath.Dir(f.main), "init", "-q") // the parent repository
+			tc.damage(t, f)
+			f.assertUnknown(t, f.check(t))
+		})
+	}
+}
+
+// When git's first entry is not this common dir's main worktree, git
+// answered for another repository: the check refuses to answer.
+func TestGoneWorktrees_ForeignMainWorktreeIsUnknown(t *testing.T) {
+	f := newLivenessFixture(t, "widget-a")
+	bin := t.TempDir()
+	script := "#!/bin/sh\nprintf 'worktree /somewhere/else\\000HEAD 1111\\000\\000'\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	l := f.check(t)
+	f.assertUnknown(t, l)
+	if !strings.Contains(l.Reason, "/somewhere/else") {
+		t.Errorf("Reason = %q, want it to name the foreign main worktree", l.Reason)
+	}
+}
+
+// With safe.bareRepository=explicit, git refuses to discover a bare
+// repository from inside it, but accepts an explicit --git-dir. The check
+// names the repository explicitly, so bare Clones still get an answer.
+func TestGoneWorktrees_BareRepoWithSafeBareRepositoryExplicit(t *testing.T) {
+	s := newStore(t)
+	root := t.TempDir()
+	src := newRepo(t, "src")
+	run(t, src, "commit", "--allow-empty", "-q", "-m", "init")
+	bare := filepath.Join(root, "repo.git")
+	run(t, root, "clone", "-q", "--bare", src, bare)
+	run(t, bare, "remote", "remove", "origin") // a local path is not a remote wip accepts
+	f := livenessFixture{s: s, dirs: map[string]string{}, wts: map[string]store.Worktree{}}
+	for _, key := range []string{"wt-a", "wt-b"} {
+		dir := filepath.Join(root, key)
+		run(t, bare, "worktree", "add", "-q", "-b", key, dir)
+		r, err := Init(ctx, s, store.ActorHuman, dir, "")
+		if err != nil {
+			t.Fatalf("Init(%s): %v", key, err)
+		}
+		f.clone = r.Clone
+		f.dirs[key] = dir
+		f.wts[key] = r.Worktree
+	}
+	if got, want := resolvePath(f.clone.GitCommonDir), resolvePath(bare); got != want {
+		t.Fatalf("precondition: Clone git common dir = %s, want %s", got, want)
+	}
+	gitconfig := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(gitconfig, []byte("[safe]\n\tbareRepository = explicit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	f.assertGone(t, f.check(t))
+	if err := os.RemoveAll(f.dirs["wt-b"]); err != nil {
+		t.Fatal(err)
+	}
+	f.assertGone(t, f.check(t), "wt-b")
+}
+
+// A Clone whose git common dir is recorded through a symlink still
+// matches relative gitdir entries: they are resolved against the real
+// common dir, as git resolves them.
+func TestGoneWorktrees_RelativePathsSymlinkedCommonDir(t *testing.T) {
+	f := newLivenessFixture(t)
+	run(t, f.main, "config", "worktree.useRelativePaths", "true")
+	dir := filepath.Join(filepath.Dir(f.main), "widget-a")
+	addWorktree(t, f.main, dir, "rel-a")
+	r, err := Init(ctx, f.s, store.ActorHuman, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.dirs["widget-a"] = dir
+	f.wts["widget-a"] = r.Worktree
+	raw, err := os.ReadFile(filepath.Join(f.clone.GitCommonDir, "worktrees", r.Worktree.Name, "gitdir"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.IsAbs(strings.TrimSpace(string(raw))) {
+		t.Skip("this git does not support worktree.useRelativePaths")
+	}
+	alias := filepath.Join(t.TempDir(), "elsewhere", "alias")
+	if err := os.MkdirAll(filepath.Dir(alias), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.main, alias); err != nil {
+		t.Fatal(err)
+	}
+	f.clone.GitCommonDir = filepath.Join(alias, ".git")
+	f.assertGone(t, f.check(t))
+}

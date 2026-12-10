@@ -104,7 +104,13 @@ func GoneWorktrees(ctx context.Context, v store.View, clone store.Clone) (Worktr
 // maps the name of each admin entry whose gitdir file cannot be read to
 // why; git does not list such entries at all.
 func liveWorktreeNames(ctx context.Context, commonDir string) (live map[string]bool, unreadable map[string]string, err error) {
-	out, err := runGitClean(ctx, commonDir, "worktree", "list", "--porcelain", "-z")
+	// --git-dir names the repository: git must not discover it. A common
+	// dir that fails git's repository check (truncated HEAD, missing
+	// refs/) would otherwise make git search upward and answer for a
+	// parent repository, which lists none of this Clone's worktrees. With
+	// --git-dir, git fails instead. It also passes safe.bareRepository=
+	// explicit, which refuses discovery from inside a bare repository.
+	out, err := runGitClean(ctx, commonDir, "--git-dir="+commonDir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown switch `z'") {
 			// git before 2.36 has no -z here. Paths in the non -z output
@@ -116,6 +122,13 @@ func liveWorktreeNames(ctx context.Context, commonDir string) (live map[string]b
 	entries := parseWorktreePorcelain(out)
 	if len(entries) == 0 {
 		return nil, nil, fmt.Errorf("git worktree list in %s: no worktrees listed", commonDir)
+	}
+	// git lists the main worktree first: the common dir itself when it is
+	// bare (or not named .git), else the directory that holds it as .git.
+	// Anything else means git answered for another repository.
+	if want, main := resolvePath(commonDir), entries[0].Path; resolvePath(main) != want &&
+		resolvePath(filepath.Join(main, ".git")) != want {
+		return nil, nil, fmt.Errorf("git worktree list for %s: main worktree %s is not this repository's", commonDir, main)
 	}
 	admin, unreadable, err := readWorktreeAdmin(commonDir)
 	if err != nil {
@@ -149,7 +162,10 @@ func liveWorktreeNames(ctx context.Context, commonDir string) (live map[string]b
 // entries that point at it; more than one name is ambiguous. unreadable
 // maps the name of each entry whose gitdir file cannot be read to why.
 func readWorktreeAdmin(commonDir string) (admin map[string][]string, unreadable map[string]string, err error) {
-	root := filepath.Join(commonDir, "worktrees")
+	// Resolve the common dir first: a relative gitdir climbs out of the
+	// entry with "..", which must walk the real directories, not the
+	// names of a symlinked path to them.
+	root := filepath.Join(resolvePath(commonDir), "worktrees")
 	admin = map[string][]string{}
 	unreadable = map[string]string{}
 	dirents, err := os.ReadDir(root)
@@ -231,7 +247,7 @@ var repoEnvVars = map[string]bool{
 }
 
 // runGitClean is runGit with repoEnvVars removed from the environment, so
-// git works on the repository it discovers from dir and on no other.
+// only the arguments (such as --git-dir) can point git at a repository.
 func runGitClean(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
