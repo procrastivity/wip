@@ -361,8 +361,7 @@ adoption, a default daemon or any production synchronization activation.
 
 The ordinary built binary now exposes these deliberately experimental commands
 under `wip plumbing sync`. None runs at startup or changes ordinary local command
-ownership. They are separate from the historical M6 IPC operation census; its
-existing paths/contracts remain pinned, with these paths inventoried separately.
+ownership.
 
 ```sh
 wip plumbing sync login --server https://your-laravel-origin --email you@example.com
@@ -784,7 +783,7 @@ Run the real built-CLI acceptance against Laravel and disposable PostgreSQL:
 ```sh
 WIP_CLOUD_PATH=/absolute/path/to/wip-cloud nix develop --command \
   go test -tags sharedstoreexperiment ./internal/store -run TestLaravelExplicitSyncCLI -count=1 -v -timeout=3m
-nix develop --command go test ./internal/cli ./internal/tiers -run 'TestSyncCredential|TestM6OperationCensus|TestAdopt_HappyPath' -count=1
+nix develop --command go test ./internal/cli ./internal/tiers -run 'TestSyncCredential|TestAdopt_HappyPath' -count=1
 ```
 
 These tests use actual ordinary auth and CLI subprocesses for pairing, automatic
@@ -863,7 +862,7 @@ tests that repository's exact triggering revision against the other repository's
 `main`, regardless of the triggering branch name. Matching feature branches
 are not required. A missing counterpart `main` or inaccessible repository fails
 checkout. Both resolved commit IDs and the required ref are recorded in the job
-summary. Go runs on pushes and PRs to `main`/`wipd`; Laravel uses push/PR triggers.
+summary. Go runs on pushes and PRs to `main`; Laravel uses push/PR triggers.
 Each job installs PHP 8.5 and locked Composer dependencies, checks the Laravel suite, then
 runs `make test-sync-local test-sync-integration` in the Go Nix environment.
 Missing Laravel prerequisites fail rather than skip. Existing CI and release

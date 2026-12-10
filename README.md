@@ -13,8 +13,7 @@ Built on the [toolsmith contract](https://github.com/procrastivity/toolsmith)
 that projects itself into agent harnesses as generated, stamped skills.
 
 The Go implementation lives on `main`. The original bash implementation is
-preserved on `bash-final`; existing release tags are unchanged. This branch
-cutover does not activate the experimental `wipd` or migrate any WIP store.
+preserved on `bash-final`; existing release tags are unchanged.
 
 Explicit Matter dispatches support [advisory ownership](docs/advisory-ownership.md):
 offline claims, exact takeover/release, stable store locations and separate
@@ -50,8 +49,8 @@ Re-run the installer to update. Installation replaces an existing `wip` file
 **or symlink** with the verified binary; it never follows a development-build
 symlink or overwrites its target. No separate symlink removal is needed.
 
-This installs only `wip`, not the experimental `wipd`, and never activates a
-daemon, changes stores, or installs harness skills automatically.
+This installs only `wip`. It never changes stores or installs harness skills
+automatically.
 
 ### Optional: agent harness skills
 
@@ -173,11 +172,9 @@ WIP_TEST_SKIP_TCP=1 make check
 ```
 
 - The variable skips the tests that open a loopback TCP listener: 17 sync and
-  transfer tests in `internal/cli`, 81 in `internal/wipdauthority` and 26 in
-  `internal/wipdseed`. With `-tags sharedstoreexperiment`, it also skips 95
-  tests in `internal/store`.
-- Tests that use Unix sockets (wipd IPC) or in-memory transports open no TCP
-  port, so they always run.
+  transfer tests in `internal/cli`. With `-tags sharedstoreexperiment`, it
+  also skips 95 tests in `internal/store`.
+- Tests that use in-memory transports open no TCP port, so they always run.
 - CI does not set the variable, so CI still runs every test.
 
 When a new test needs a TCP listener, call `testenv.SkipIfNoTCP(t)`
@@ -192,14 +189,7 @@ in `.amp/services.yaml`; start or repair it with:
 
 ```
 amp orb services ensure
-make orb-smoke
 ```
-
-`make orb-smoke` builds and runs two hardened containers on an internal Compose
-network with separate named volumes, verifies their byte exchange, and removes
-all runtime resources. The smoke refuses bind mounts, Docker-socket mounts,
-privileged or host-network containers, inherited credentials, and legacy-store
-routes.
 
 Orb files and Docker state are disposable. GitHub commits and Linear roadmap
 state are the recovery anchors. If dogfooding needs a legacy WIP store, create a

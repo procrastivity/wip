@@ -8,9 +8,9 @@ name: CI
 
 on:
   push:
-    branches: [main, wipd]
+    branches: [main]
   pull_request:
-    branches: [main, wipd]
+    branches: [main]
 
 permissions:
   contents: read

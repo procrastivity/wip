@@ -250,3 +250,26 @@ repair of the other, and no order of single repairs could finish.
 - **Receiving-boundary repair is out of scope.** Gates that arrived by sync
   before `gate.adopted` existed need a different boundary. A separate backlog
   entry holds that work.
+
+## wipd and the authority plan are removed (`remove-wipd`, 2026-12-10)
+
+The project abandoned the wipd daemon and the M-milestone authority plan
+(M4 to M6). Releases built only `cmd/wip`. The Matter `remove-wipd` first
+removed the experimental wipd flag and status probe from `wip`. Then it
+deleted the rest.
+
+- **The code is gone.** The Matter deleted the wipd packages under
+  `internal/` (`wipd`, `wipdauthority`, `wipdjournal`, `wipdremote`,
+  `wipdseed`, `wipdwire`, `wipdprofile`, `wipdfixture`, `authoritystore`,
+  `operation`, `schedulerhook` and `protocol`). It deleted the commands
+  `cmd/wipd` and `cmd/wip-authority-lab`.
+- **The labs and documents are gone.** The Matter deleted
+  `contrib/online-authority-proof`, `contrib/orb-smoke` and their Makefile
+  targets. It deleted `docs/wipd/` and the M5 lab evidence file.
+- **Sync is not wipd.** Sync work continues in wip-sync, wip-server and
+  wip-cloud. Those repositories use none of the deleted code. The
+  `plumbing sync` verbs and the shared exchange in `internal/store` stay.
+- **No store migration.** The local store schema had no wipd tables. The
+  Matter did not change the schema or the store version.
+- **Older entries stay as written.** They are history. Some of them name
+  paths that no longer exist.
