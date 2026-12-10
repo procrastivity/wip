@@ -171,9 +171,9 @@ happens, set `WIP_TEST_SKIP_TCP=1` for local runs:
 WIP_TEST_SKIP_TCP=1 make check
 ```
 
-- The variable skips the tests that open a loopback TCP listener: 17 sync and
+- The variable skips the tests that open a loopback TCP listener: 18 sync and
   transfer tests in `internal/cli`. With `-tags sharedstoreexperiment`, it
-  also skips 95 tests in `internal/store`.
+  also skips 92 tests in `internal/store`.
 - Tests that use in-memory transports open no TCP port, so they always run.
 - CI does not set the variable, so CI still runs every test.
 
