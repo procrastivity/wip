@@ -531,11 +531,11 @@ func checkCensusCLIModes(t *testing.T, rows []map[string]string, operations map[
 			t.Errorf("manifest is missing explicit exchange path %q", path)
 		}
 	}
-	if len(verbs) != 96 {
-		t.Errorf("current manifest has %d runnable paths, want census baseline 96", len(verbs))
+	if len(verbs) != 97 {
+		t.Errorf("current manifest has %d runnable paths, want census baseline 97", len(verbs))
 	}
-	if len(rows) != 112 {
-		t.Errorf("CLI mode table has %d rows, want census baseline 112", len(rows))
+	if len(rows) != 113 {
+		t.Errorf("CLI mode table has %d rows, want census baseline 113", len(rows))
 	}
 	for _, problem := range m6PinnedCLIModeErrors(rows) {
 		t.Errorf("CLI mode expectations: %s", problem)
@@ -695,8 +695,8 @@ func checkCensusOwners(t *testing.T, root string, rows []map[string]string, oper
 			t.Errorf("Store.Commit owner %q source does not exist: %v", id, err)
 		}
 	}
-	if commitCount != 62 {
-		t.Errorf("owner table has %d Store.Commit rows, want baseline 62", commitCount)
+	if commitCount != 64 {
+		t.Errorf("owner table has %d Store.Commit rows, want baseline 64", commitCount)
 	}
 	for _, kind := range []string{
 		"store-open", "migration", "blob-store", "blob-retention", "filesystem", "advisory-lock",
@@ -730,8 +730,8 @@ func checkCensusOwners(t *testing.T, root string, rows []map[string]string, oper
 	}
 
 	actualSites := productionDomainCommitSites(t, root)
-	if len(actualSites) != 62 {
-		t.Errorf("production Store.Commit AST scan found %d sites, want baseline 62", len(actualSites))
+	if len(actualSites) != 64 {
+		t.Errorf("production Store.Commit AST scan found %d sites, want baseline 64", len(actualSites))
 	}
 	for site := range actualSites {
 		if !commitRows[site] {

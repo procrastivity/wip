@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/procrastivity/wip/internal/guards"
+	clonecmd "github.com/procrastivity/wip/internal/verbs/clone"
 )
 
 // An "advisory."-prefixed code never fails the run (C4.7,
@@ -17,6 +18,10 @@ func TestFindingsErrorPreservesExistingFailureSemantics(t *testing.T) {
 		{
 			name:    "inert tracker binding is advisory",
 			finding: guards.Finding{Code: guards.InertTrackerBindingCode},
+		},
+		{
+			name:    "prunable worktree is advisory",
+			finding: guards.Finding{Code: clonecmd.PrunableWorktreeCode},
 		},
 		{
 			name:    "stale harness finding is advisory and no longer fails",

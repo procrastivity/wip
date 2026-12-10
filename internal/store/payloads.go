@@ -384,6 +384,17 @@ type WorktreeAttached struct {
 	Name  string `json:"name,omitempty"`
 }
 
+// WorktreeDetached is the payload of worktree.detached. subject = the
+// Worktree; Clone is restated so the fold can refuse a mismatched pair.
+type WorktreeDetached struct {
+	Clone string `json:"clone"`
+}
+
+// WorktreeReattached is the payload of worktree.reattached.
+type WorktreeReattached struct {
+	Clone string `json:"clone"`
+}
+
 // RepoKeyAdopted is the payload of repo.key-adopted: a local-only Repo gaining a
 // remote. It keeps its ULID and its whole history, because nothing keys on the
 // natural key (D37).

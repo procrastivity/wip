@@ -377,6 +377,11 @@ func (h *harness) diffProjection(before, after projectionSnapshot) []string {
 		}
 		for i := range b {
 			for _, col := range h.columnsOf(table) {
+				// A column a migration just added is absent before; it is no
+				// difference while every after value is NULL (a new nullable column).
+				if _, had := b[i][col]; !had && h.allNull(a, col) {
+					continue
+				}
 				if b[i][col] != a[i][col] {
 					diffs = append(diffs, fmt.Sprintf("%s row %d column %s is %s, was %s",
 						table, i, col, a[i][col], b[i][col]))
@@ -385,6 +390,16 @@ func (h *harness) diffProjection(before, after projectionSnapshot) []string {
 		}
 	}
 	return diffs
+}
+
+// allNull reports whether every row of rows holds NULL in col.
+func (h *harness) allNull(rows []map[string]string, col string) bool {
+	for _, r := range rows {
+		if r[col] != "NULL" {
+			return false
+		}
+	}
+	return true
 }
 
 // wantSameProjection asserts two snapshots are identical, column for column.

@@ -350,7 +350,7 @@ var V18Taxonomy = []EventType{
 // what keeps "never edit a shipped migration; append" structural rather than
 // remembered — the migration's INSERT is generated from the same slice that
 // stamp-time validation reads, so the two cannot drift.
-var taxonomySets = [][]EventType{P1Taxonomy, V2Taxonomy, V3Taxonomy, V4Taxonomy, V5Taxonomy, V6Taxonomy, V7Taxonomy, V9Taxonomy, V11Taxonomy, V13Taxonomy, V14Taxonomy, V15Taxonomy, V16Taxonomy, V17Taxonomy, V18Taxonomy}
+var taxonomySets = [][]EventType{P1Taxonomy, V2Taxonomy, V3Taxonomy, V4Taxonomy, V5Taxonomy, V6Taxonomy, V7Taxonomy, V9Taxonomy, V11Taxonomy, V13Taxonomy, V14Taxonomy, V15Taxonomy, V16Taxonomy, V17Taxonomy, V18Taxonomy, V19Taxonomy}
 
 // registeredTypes is every event type this binary knows about, across every
 // taxonomy set.

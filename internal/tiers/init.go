@@ -18,6 +18,8 @@ type InitResult struct {
 	RepoCreated        bool
 	CloneCreated       bool
 	AlreadyInitialized bool
+	// Reattached reports a detached Worktree row was re-attached (git re-created a worktree with the same name).
+	Reattached bool
 }
 
 // Init implements `wip init` against the tiers Brief's "Move detection",
@@ -74,7 +76,27 @@ func initExistingClone(ctx context.Context, s *store.Store, actor store.Actor, c
 		return InitResult{}, err
 	}
 	if found {
-		return InitResult{Repo: repo, Clone: clone, Worktree: wt, AlreadyInitialized: true}, nil
+		detached, err := s.WorktreeDetached(ctx, wt.ID)
+		if err != nil {
+			return InitResult{}, err
+		}
+		if !detached {
+			return InitResult{Repo: repo, Clone: clone, Worktree: wt, AlreadyInitialized: true}, nil
+		}
+		// The natural key (clone, name) is unique, so a git worktree that
+		// reuses a pruned name finds the old row; re-attach it rather than
+		// birth a second one (step-06, worktree.reattached).
+		req := store.Request{Actor: actor, Env: store.Env{Repo: repo.ID}}
+		if _, err := s.Commit(ctx, req, func(_ context.Context, _ *store.Tx) ([]store.Draft, error) {
+			return []store.Draft{{
+				Type:    store.TypeWorktreeReattached,
+				Subject: wt.ID,
+				Payload: store.WorktreeReattached{Clone: clone.ID},
+			}}, nil
+		}); err != nil {
+			return InitResult{}, err
+		}
+		return InitResult{Repo: repo, Clone: clone, Worktree: wt, Reattached: true}, nil
 	}
 
 	req := store.Request{Actor: actor, Env: store.Env{Repo: repo.ID}}
