@@ -1,11 +1,16 @@
 package tiers
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/procrastivity/wip/internal/store"
 )
@@ -43,7 +48,17 @@ func (l WorktreeLiveness) IsGone(worktreeID string) bool {
 // Names are derived on CurrentWorktreeName's basis (the basename of the
 // worktree's own git-dir, `<common>/worktrees/<name>`), which is not always
 // the basename of the worktree's path: git appends a number when two
-// worktree paths share a basename.
+// worktree paths share a basename. They are read from git's admin entries
+// (each `<common>/worktrees/<name>/gitdir` file names the worktree's .git),
+// not by running git inside each worktree: a worktree's own .git file can
+// be wrong (copied from another worktree), and GIT_DIR in the environment
+// (a git hook) would make every worktree resolve to one name, so all the
+// others would look gone.
+//
+// When a live-looking worktree cannot be named unambiguously (two admin
+// entries point at one path, or a recorded worktree's admin entry has an
+// unreadable gitdir file), the result is Known=false: a false "gone" makes
+// `clone prune` detach a live worktree.
 //
 // The caller must pass only a Clone that lives on this host: the clones
 // table carries no location, and another host's path can exist here too.
@@ -54,7 +69,7 @@ func GoneWorktrees(ctx context.Context, v store.View, clone store.Clone) (Worktr
 	if info, err := os.Stat(clone.GitCommonDir); err != nil || !info.IsDir() {
 		return WorktreeLiveness{Reason: fmt.Sprintf("git common dir %s is not on disk", clone.GitCommonDir)}, nil
 	}
-	live, err := liveWorktreeNames(ctx, clone.GitCommonDir)
+	live, unreadable, err := liveWorktreeNames(ctx, clone.GitCommonDir)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return WorktreeLiveness{}, ctxErr
@@ -70,47 +85,168 @@ func GoneWorktrees(ctx context.Context, v store.View, clone store.Clone) (Worktr
 		if w.Name == "" {
 			continue // the main worktree is the Clone itself; never gone here
 		}
-		if !live[w.Name] {
-			gone[w.ID] = true
+		if live[w.Name] {
+			continue
 		}
+		if why, ok := unreadable[w.Name]; ok {
+			// git leaves such an entry out of its list, but the worktree
+			// itself may still work: do not guess.
+			return WorktreeLiveness{Reason: fmt.Sprintf("worktree %q: %s", w.Name, why)}, nil
+		}
+		gone[w.ID] = true
 	}
 	return WorktreeLiveness{Known: true, Gone: gone}, nil
 }
 
 // liveWorktreeNames returns the names (CurrentWorktreeName's basis) of the
 // linked worktrees git still has for commonDir. Prunable entries are left
-// out; so is the main worktree, which git always lists first.
-func liveWorktreeNames(ctx context.Context, commonDir string) (map[string]bool, error) {
-	out, err := runGit(ctx, commonDir, "worktree", "list", "--porcelain", "-z")
+// out; so is the main worktree, which git always lists first. unreadable
+// maps the name of each admin entry whose gitdir file cannot be read to
+// why; git does not list such entries at all.
+func liveWorktreeNames(ctx context.Context, commonDir string) (live map[string]bool, unreadable map[string]string, err error) {
+	out, err := runGitClean(ctx, commonDir, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
-		return nil, err
+		if strings.Contains(err.Error(), "unknown switch `z'") {
+			// git before 2.36 has no -z here. Paths in the non -z output
+			// can be quoted or split by a newline: do not parse it.
+			return nil, nil, fmt.Errorf("worktree liveness needs git 2.36 or later (git worktree list -z): %w", err)
+		}
+		return nil, nil, err
 	}
 	entries := parseWorktreePorcelain(out)
 	if len(entries) == 0 {
-		return nil, fmt.Errorf("git worktree list in %s: no worktrees listed", commonDir)
+		return nil, nil, fmt.Errorf("git worktree list in %s: no worktrees listed", commonDir)
 	}
-	live := map[string]bool{}
+	admin, unreadable, err := readWorktreeAdmin(commonDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	live = map[string]bool{}
 	for _, e := range entries[1:] {
 		if e.Bare || e.Prunable {
 			continue
 		}
-		name, err := CurrentWorktreeName(ctx, e.Path, commonDir)
-		if err != nil {
-			if !e.Locked {
-				return nil, fmt.Errorf("name worktree %s: %w", e.Path, err)
-			}
-			// A locked worktree may be offline (removable media): its
-			// directory is missing, so git cannot run inside it.
-			name, err = adminWorktreeName(commonDir, e.Path)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if name != "" {
-			live[name] = true
+		// A locked worktree may be offline (removable media), so its
+		// directory need not exist: the admin entry still names it.
+		names := admin[resolvePath(e.Path)]
+		switch len(names) {
+		case 0:
+			return nil, nil, fmt.Errorf("name worktree %s: no entry under %s points at it",
+				e.Path, filepath.Join(commonDir, "worktrees"))
+		case 1:
+			live[names[0]] = true
+		default:
+			return nil, nil, fmt.Errorf("name worktree %s: entries %s under %s all point at it",
+				e.Path, strings.Join(names, ", "), filepath.Join(commonDir, "worktrees"))
 		}
 	}
-	return live, nil
+	return live, unreadable, nil
+}
+
+// readWorktreeAdmin reads every `<commonDir>/worktrees/<name>/gitdir`
+// file. admin maps each worktree path (the gitdir file's path less its
+// trailing "/.git", resolved as git resolves it) to the names of the
+// entries that point at it; more than one name is ambiguous. unreadable
+// maps the name of each entry whose gitdir file cannot be read to why.
+func readWorktreeAdmin(commonDir string) (admin map[string][]string, unreadable map[string]string, err error) {
+	root := filepath.Join(commonDir, "worktrees")
+	admin = map[string][]string{}
+	unreadable = map[string]string{}
+	dirents, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return admin, unreadable, nil // no linked worktrees
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read worktree entries: %w", err)
+	}
+	for _, d := range dirents {
+		if !d.IsDir() {
+			continue
+		}
+		name := d.Name()
+		raw, err := os.ReadFile(filepath.Join(root, name, "gitdir"))
+		if err != nil {
+			unreadable[name] = fmt.Sprintf("cannot read its gitdir file: %v", err)
+			continue
+		}
+		// git's get_linked_worktree: trim trailing whitespace, strip a
+		// trailing "/.git", and resolve a relative path against the entry.
+		p := strings.TrimSuffix(strings.TrimRightFunc(string(raw), unicode.IsSpace), "/.git")
+		if p == "" {
+			unreadable[name] = "its gitdir file is empty"
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(root, name, p)
+		}
+		key := resolvePath(p)
+		admin[key] = append(admin[key], name)
+	}
+	return admin, unreadable, nil
+}
+
+// resolvePath cleans p and resolves symlinks in the longest prefix of it
+// that exists, like git's strbuf_realpath_forgiving. Porcelain paths and
+// gitdir paths then compare equal even when one of them went through a
+// symlink and the worktree directory itself is missing (locked offline).
+func resolvePath(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(resolvePath(parent), filepath.Base(p))
+}
+
+// repoEnvVars are the variables that point git at a repository, or at
+// parts of one, other than the one it would discover from its working
+// directory. git exports some of them to hooks (GIT_DIR, GIT_INDEX_FILE,
+// GIT_PREFIX, ...), so a wip run from a hook inherits them. The list is
+// `git rev-parse --local-env-vars` (the set git itself clears before it
+// works in another repository, as for submodules) plus GIT_NAMESPACE.
+// Variables that only limit discovery (GIT_CEILING_DIRECTORIES,
+// GIT_DISCOVERY_ACROSS_FILESYSTEM) and user-level settings (HOME,
+// GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM) are kept: they cannot redirect
+// git to another repository, and tests and users rely on them.
+var repoEnvVars = map[string]bool{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+	"GIT_CONFIG":                       true,
+	"GIT_CONFIG_PARAMETERS":            true,
+	"GIT_CONFIG_COUNT":                 true,
+	"GIT_OBJECT_DIRECTORY":             true,
+	"GIT_DIR":                          true,
+	"GIT_WORK_TREE":                    true,
+	"GIT_IMPLICIT_WORK_TREE":           true,
+	"GIT_GRAFT_FILE":                   true,
+	"GIT_INDEX_FILE":                   true,
+	"GIT_NO_REPLACE_OBJECTS":           true,
+	"GIT_REPLACE_REF_BASE":             true,
+	"GIT_PREFIX":                       true,
+	"GIT_SHALLOW_FILE":                 true,
+	"GIT_COMMON_DIR":                   true,
+	"GIT_NAMESPACE":                    true,
+}
+
+// runGitClean is runGit with repoEnvVars removed from the environment, so
+// git works on the repository it discovers from dir and on no other.
+func runGitClean(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	for _, kv := range os.Environ() {
+		if name, _, _ := strings.Cut(kv, "="); !repoEnvVars[name] {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()), nil
 }
 
 // porcelainWorktree is one record of `git worktree list --porcelain -z`.
@@ -145,33 +281,4 @@ func parseWorktreePorcelain(out string) []porcelainWorktree {
 		}
 	}
 	return list
-}
-
-// adminWorktreeName finds the `<commonDir>/worktrees/<name>` entry whose
-// gitdir file points at path/.git. git built the porcelain path from that
-// same file, so this names a worktree whose directory is not on disk.
-func adminWorktreeName(commonDir, path string) (string, error) {
-	admin := filepath.Join(commonDir, "worktrees")
-	dirents, err := os.ReadDir(admin)
-	if err != nil {
-		return "", fmt.Errorf("name worktree %s: %w", path, err)
-	}
-	want := filepath.Clean(filepath.Join(path, ".git"))
-	for _, d := range dirents {
-		if !d.IsDir() {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(admin, d.Name(), "gitdir"))
-		if err != nil {
-			continue
-		}
-		got := strings.TrimSpace(string(raw))
-		if !filepath.IsAbs(got) {
-			got = filepath.Join(admin, d.Name(), got)
-		}
-		if filepath.Clean(got) == want {
-			return d.Name(), nil
-		}
-	}
-	return "", fmt.Errorf("name worktree %s: no entry under %s points at it", path, admin)
 }

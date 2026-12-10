@@ -223,3 +223,155 @@ func TestParseWorktreePorcelain(t *testing.T) {
 		}
 	}
 }
+
+// assertUnknown checks that l refuses to answer, and so reports no
+// worktree gone.
+func (f livenessFixture) assertUnknown(t *testing.T, l WorktreeLiveness) {
+	t.Helper()
+	if l.Known {
+		t.Fatalf("Known = true (Gone = %v), want false", l.Gone)
+	}
+	if l.Reason == "" {
+		t.Error("Reason is empty, want why the check could not run")
+	}
+	for key, w := range f.wts {
+		if l.IsGone(w.ID) {
+			t.Errorf("IsGone(%s) = true while Known = false, want false", key)
+		}
+	}
+}
+
+// git exports GIT_DIR (and sometimes GIT_WORK_TREE and friends) to hooks.
+// A check run from a hook must not let those redirect git: when every
+// worktree resolved to one git-dir, every other worktree looked gone, and
+// `clone prune` detached live worktrees.
+func TestGoneWorktrees_RepoEnvVarsDoNotRedirect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  func(t *testing.T, f livenessFixture) map[string]string
+	}{
+		{"GIT_DIR", func(_ *testing.T, f livenessFixture) map[string]string {
+			return map[string]string{"GIT_DIR": filepath.Join(f.clone.GitCommonDir, "worktrees", f.wts["widget-a"].Name)}
+		}},
+		{"GIT_WORK_TREE", func(_ *testing.T, f livenessFixture) map[string]string {
+			return map[string]string{"GIT_WORK_TREE": f.dirs["widget-a"]}
+		}},
+		{"GIT_DIR and GIT_WORK_TREE", func(_ *testing.T, f livenessFixture) map[string]string {
+			return map[string]string{
+				"GIT_DIR":       filepath.Join(f.clone.GitCommonDir, "worktrees", f.wts["widget-a"].Name),
+				"GIT_WORK_TREE": f.dirs["widget-a"],
+			}
+		}},
+		{"GIT_COMMON_DIR and GIT_INDEX_FILE", func(t *testing.T, _ livenessFixture) map[string]string {
+			return map[string]string{
+				"GIT_COMMON_DIR": t.TempDir(),
+				"GIT_INDEX_FILE": filepath.Join(t.TempDir(), "index"),
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLivenessFixture(t, "widget-a", "widget-b", "widget-c")
+			if err := os.RemoveAll(f.dirs["widget-c"]); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range tc.env(t, f) {
+				t.Setenv(k, v)
+			}
+			f.assertGone(t, f.check(t), "widget-c")
+		})
+	}
+}
+
+// A worktree whose .git file was copied from another worktree still has
+// its own admin entry, and git still lists it at its own path. Names come
+// from the admin entries, so both worktrees map to their own names and
+// stay live. (Asking git inside the copied worktree would name the other
+// worktree, and call this one gone.)
+func TestGoneWorktrees_CopiedDotGitFileKeepsBothLive(t *testing.T) {
+	f := newLivenessFixture(t, "widget-a", "widget-b")
+	raw, err := os.ReadFile(filepath.Join(f.dirs["widget-a"], ".git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dirs["widget-b"], ".git"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.assertGone(t, f.check(t))
+}
+
+// Two admin entries whose gitdir files point at the same worktree cannot
+// be told apart. The check must refuse to answer, not pick one.
+func TestGoneWorktrees_AmbiguousAdminEntriesAreUnknown(t *testing.T) {
+	f := newLivenessFixture(t, "widget-a", "widget-b")
+	admin := filepath.Join(f.clone.GitCommonDir, "worktrees")
+	raw, err := os.ReadFile(filepath.Join(admin, f.wts["widget-a"].Name, "gitdir"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(admin, f.wts["widget-b"].Name, "gitdir"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.assertUnknown(t, f.check(t))
+}
+
+// git leaves out of its list an admin entry whose gitdir file it cannot
+// read. The worktree itself may still work, so a recorded worktree in that
+// state is "unknown", not gone.
+func TestGoneWorktrees_UnreadableGitdirIsUnknown(t *testing.T) {
+	f := newLivenessFixture(t, "widget-a", "widget-b")
+	gitdir := filepath.Join(f.clone.GitCommonDir, "worktrees", f.wts["widget-b"].Name, "gitdir")
+	if err := os.Remove(gitdir); err != nil {
+		t.Fatal(err)
+	}
+	if out := run(t, f.main, "worktree", "list", "--porcelain"); strings.Contains(out, f.dirs["widget-b"]) {
+		t.Fatalf("precondition: git still lists the worktree without its gitdir file:\n%s", out)
+	}
+	f.assertUnknown(t, f.check(t))
+}
+
+// git 2.48+ can record worktree paths relative to the admin entry. The
+// check resolves them against the entry, as git does.
+func TestGoneWorktrees_RelativeWorktreePaths(t *testing.T) {
+	f := newLivenessFixture(t)
+	run(t, f.main, "config", "worktree.useRelativePaths", "true")
+	for i, key := range []string{"widget-a", "widget-b"} {
+		dir := filepath.Join(filepath.Dir(f.main), key)
+		addWorktree(t, f.main, dir, "rel-"+string(rune('a'+i)))
+		r, err := Init(ctx, f.s, store.ActorHuman, dir, "")
+		if err != nil {
+			t.Fatalf("Init(%s): %v", key, err)
+		}
+		f.dirs[key] = dir
+		f.wts[key] = r.Worktree
+	}
+	raw, err := os.ReadFile(filepath.Join(f.clone.GitCommonDir, "worktrees", f.wts["widget-a"].Name, "gitdir"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.IsAbs(strings.TrimSpace(string(raw))) {
+		t.Skip("this git does not support worktree.useRelativePaths")
+	}
+	f.assertGone(t, f.check(t))
+	if err := os.RemoveAll(f.dirs["widget-b"]); err != nil {
+		t.Fatal(err)
+	}
+	f.assertGone(t, f.check(t), "widget-b")
+}
+
+// `git worktree list -z` needs git 2.36 or later. An older git rejects
+// -z; the check then names the requirement instead of guessing from the
+// non -z output.
+func TestGoneWorktrees_GitWithoutDashZIsUnknown(t *testing.T) {
+	f := newLivenessFixture(t, "widget-a")
+	bin := t.TempDir()
+	script := "#!/bin/sh\necho \"error: unknown switch \\`z'\" >&2\nexit 129\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	l := f.check(t)
+	f.assertUnknown(t, l)
+	if !strings.Contains(l.Reason, "2.36") {
+		t.Errorf("Reason = %q, want it to name git 2.36", l.Reason)
+	}
+}
