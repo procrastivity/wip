@@ -71,7 +71,7 @@ func RepairGateExemption(ctx context.Context, s *store.Store, repo, gate, locato
 // false gate close: since store v13 it is one `gate.exemption-repaired` event
 // per gate, in one command, rather than a direct table write.
 func RepairGateExemptions(ctx context.Context, s *store.Store, repo string, gates []string, locator string) (store.Node, error) {
-	gates = uniqueGateNames(gates)
+	gates = UniqueGateNames(gates)
 	if len(gates) == 0 {
 		return store.Node{}, wiperr.New("validation.missing-gate-name", "a gate repair needs at least one gate name")
 	}
@@ -157,9 +157,9 @@ func RepairGateExemptions(ctx context.Context, s *store.Store, repo string, gate
 	return n, nil
 }
 
-// uniqueGateNames drops repeated gate names and keeps each name at its first
+// UniqueGateNames drops repeated gate names and keeps each name at its first
 // position, so a repeated name is one requested gate, not two events.
-func uniqueGateNames(gates []string) []string {
+func UniqueGateNames(gates []string) []string {
 	out := make([]string, 0, len(gates))
 	seen := make(map[string]bool, len(gates))
 	for _, gate := range gates {

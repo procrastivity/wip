@@ -339,7 +339,7 @@ func repairCommand(streams *iostreams.Streams) *cobra.Command {
 			defer func() { _ = s.Close() }()
 
 			locator := args[len(args)-1]
-			gates := uniqueGateNames(args[:len(args)-1])
+			gates := writesurface.UniqueGateNames(args[:len(args)-1])
 			n, err := writesurface.RepairGateExemptions(cmd.Context(), s, repo.ID, gates, locator)
 			if err != nil {
 				return err
@@ -367,22 +367,6 @@ func repairCommand(streams *iostreams.Streams) *cobra.Command {
 	}
 	surface.Annotate(cmd, surface.Plumbing)
 	return cmd
-}
-
-// uniqueGateNames drops repeated gate names and keeps each name at its first
-// position — the same set writesurface.RepairGateExemptions repairs, so the
-// JSON `gates` field reports what was requested, once each.
-func uniqueGateNames(gates []string) []string {
-	out := make([]string, 0, len(gates))
-	seen := make(map[string]bool, len(gates))
-	for _, gate := range gates {
-		if seen[gate] {
-			continue
-		}
-		seen[gate] = true
-		out = append(out, gate)
-	}
-	return out
 }
 
 func declareCommand(streams *iostreams.Streams) *cobra.Command {

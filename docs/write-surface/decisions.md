@@ -219,8 +219,8 @@ and `start` but never `next --set` had no row, so live work was invisible.
 
 `wip plumbing gate repair` took one gate. It refused the repair while any
 other own or enclosing gate was open (`refusal.gate-repair-prerequisite`).
-The v13 migration minted the `reviewed-local` and `verified` exemptions
-together, so a Done node can miss both. Each open gate then refused the
+A Done node can miss the exemptions for two gates, for example
+`reviewed-local` and `verified`. Each open gate then refused the
 repair of the other, and no order of single repairs could finish.
 
 - **One command repairs a set: `<gate-name>... <locator>`.** The last
@@ -231,10 +231,14 @@ repair of the other, and no order of single repairs could finish.
   check skips a requirement on the target node when its gate is in the set.
   Every other own and enclosing gate must still be satisfied. A gate in the
   set that is already exempt is skipped too. Its requirement is not open, so
-  the skip changes nothing.
+  the skip changes nothing. The check reads current state, not the
+  declaration boundary, so the set form can exempt every open own gate on a
+  Done node in one call. This is deliberate: it is an owner repair, and other
+  own and enclosing gates still refuse.
 - **All or nothing.** The command checks every gate before it writes. A
   refusal for one gate writes nothing for all gates. From store v13 on, the
-  repair is one command with one `gate.exemption-repaired` event per gate. On
+  repair is one command with one `gate.exemption-repaired` event per gate
+  that is not yet exempt. On
   v8 to v12, one SQL transaction writes every row. If every gate is already
   exempt, the command succeeds and writes nothing.
 - **The wipd authority operation stays single-gate.**

@@ -131,7 +131,7 @@ rows after read-only Git discovery.
 | `wip plumbing gate list` | `verbs/gate` read surface; **R\***. | Current Repo declarations; no semantic write. | **authority** read. |
 | `wip plumbing gate status` | `verbs/gate` read surface; **R\***. | Node plus own/enclosing declarations/completions; no write. | **authority** read. |
 | `wip plumbing gate declare` | `writesurface.DeclareGate` → `store.DeclareGate`; **M**. Runs gate-order guard and appends `gate.declared` with exemption snapshot. | Repo declarations, gate order, all sealed nodes at scale; writes Repo-wide config/projections. | **authority** by D120. |
-| `wip plumbing gate repair` | `writesurface.RepairGateExemptions` → store config owner; **M**. Appends one `gate.exemption-repaired` per gate, in one command. | Incident-only safety checks over declaration/node history; writes exemption. | **authority** by D120. |
+| `wip plumbing gate repair` | `writesurface.RepairGateExemptions` → store config owner; **M**. Appends one `gate.exemption-repaired` per gate not yet exempt, in one command. | Incident-only safety checks over declaration/node history; writes exemption. | **authority** by D120. |
 | `wip plumbing gate close` | Current direct legacy CLI `writesurface.CloseGateWithEnvResult`; **M/X-read/F**. On a sealing transition with an associated live anonymous Batch, the legacy writer may append inline `batch.swept` (and historical receipts preserve that behavior). Target M6 authority `gate.close@v1` does not inline-sweep; its seal effects remain separate. | Current guard/write footprint: effective gate ownership/state, Done node, role actor; possible Batch aggregate write via legacy inline sweep; then the local post-seal path. | **split**: target authority gate mutation; any anonymous Batch sweep is a separate post-normal-claim-close authority operation initiated/retried/installed by the closing Environment. |
 | `wip plumbing gate dismiss` | Current direct legacy CLI `writesurface.DismissGateWithEnvResult`; **M/X-read/F**. On a sealing transition with an associated live anonymous Batch, the legacy writer may append inline `batch.swept` (and historical receipts preserve that behavior). Target M6 authority `gate.dismiss@v1` does not inline-sweep; its seal effects remain separate. | Current guard/write footprint: Done node, open gate, emergency reason, actor; possible Batch aggregate write via legacy inline sweep; then the local post-seal path. | **split**: target authority gate mutation; any anonymous Batch sweep is a separate post-normal-claim-close authority operation initiated/retried/installed by the closing Environment. |
 | `wip plumbing bind` | `writesurface.Bind`; **M**. Appends `reference.added`; projection can queue current aggregate state. No network. | Matter, reference set, push-level snapshot and shared-reference aggregate. | **authority**: references/aggregates may span Matters. |
@@ -218,9 +218,9 @@ Shared helpers intentionally account for several runnable commands.
 | `internal/verbs/depend/depend.go:36` | depend add/remove |
 | `internal/verbs/dispatch/dispatch.go:44` | dispatch close |
 | `internal/verbs/doctor/doctor.go:45` | doctor |
-| `internal/verbs/gate/gate.go:315` | gate list/status/declare/repair shared opener |
-| `internal/verbs/gate/gate.go:437` | gate close |
-| `internal/verbs/gate/gate.go:515` | gate dismiss |
+| `internal/verbs/gate/gate.go:316` | gate list/status/declare/repair shared opener |
+| `internal/verbs/gate/gate.go:421` | gate close |
+| `internal/verbs/gate/gate.go:499` | gate dismiss |
 | `internal/verbs/init/init.go:37` | init |
 | `internal/verbs/label/label.go:33` | label |
 | `internal/verbs/lifecycle/lifecycle.go:59` | start/pause/resume/cancel shared opener |
