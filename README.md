@@ -183,15 +183,9 @@ the listener, call it once in the fixture.
 
 ### Amp orbs
 
-Project orbs install the locked Nix development shell and Docker Engine from
-`.agents/setup`. Docker runs as the supervised `docker-daemon` service declared
-in `.amp/services.yaml`; start or repair it with:
+Project orbs install the locked Nix development shell from `.agents/setup`.
 
-```
-amp orb services ensure
-```
-
-Orb files and Docker state are disposable. GitHub commits and Linear roadmap
+Orb files are disposable. GitHub commits and Linear roadmap
 state are the recovery anchors. If dogfooding needs a legacy WIP store, create a
 fresh orb-local store; never import, mount, copy, or route to a live store from
 another machine.
