@@ -214,3 +214,39 @@ and `start` but never `next --set` had no row, so live work was invisible.
   check-then-set for an absent cursor can lose to a `next --set` in the same
   worktree at the same instant. That race is accepted: it is one worktree and
   advisory data.
+
+## Gate repair takes a set of gates on one node (`gate-repair-gate-set`, 2026-12-10)
+
+`wip plumbing gate repair` took one gate. It refused the repair while any
+other own or enclosing gate was open (`refusal.gate-repair-prerequisite`).
+A Done node can miss the exemptions for two gates, for example
+`reviewed-local` and `verified`. Each open gate then refused the
+repair of the other, and no order of single repairs could finish.
+
+- **One command repairs a set: `<gate-name>... <locator>`.** The last
+  argument is the locator. A repeated gate name counts once. The `--json`
+  output adds `gates`, the set in argument order. It keeps `gate`, the first
+  name, for callers that read one gate.
+- **Gates in the set are not prerequisites of each other.** The prerequisite
+  check skips a requirement on the target node when its gate is in the set.
+  Every other own and enclosing gate must still be satisfied. A gate in the
+  set that is already exempt is skipped too. Its requirement is not open, so
+  the skip changes nothing. The check reads current state, not the
+  declaration boundary, so the set form can exempt every open own gate on a
+  Done node in one call. This is deliberate: it is an owner repair, and other
+  own and enclosing gates still refuse.
+- **All or nothing.** The command checks every gate before it writes. A
+  refusal for one gate writes nothing for all gates. From store v13 on, the
+  repair is one command with one `gate.exemption-repaired` event per gate
+  that is not yet exempt. On
+  v8 to v12, one SQL transaction writes every row. If every gate is already
+  exempt, the command succeeds and writes nothing.
+- **The wipd authority operation stays single-gate.**
+  `gate.exemption.repair@v1` signs an owner-attested subject that binds one
+  gate and the declaration boundary of that gate
+  (`docs/wipd/m6-step-7-gate-config-decision-record.md`). A set there changes
+  a signed contract and its receipts. This change is local, so the authority
+  path still skips only its own gate in the prerequisite check.
+- **Receiving-boundary repair is out of scope.** Gates that arrived by sync
+  before `gate.adopted` existed need a different boundary. A separate backlog
+  entry holds that work.

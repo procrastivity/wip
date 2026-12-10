@@ -312,33 +312,62 @@ func (s *Store) DeclareGate(ctx context.Context, repo, gate string, scale Scale)
 }
 
 // RepairGateExemption adds one exemption that a declaration made before
-// schema v8 could not snapshot, through the one write path from schema v13
-// on. It is intentionally separate from DeclareGate so a repeated declaration
-// can never extend its original applicability boundary.
-//
-// The write surface owns the incident-repair preconditions. The fold this
-// lands through (repairGateExemptionProjection, project.go) is idempotent
-// over the row it writes — the same guarantee the direct write it replaces
-// made — so a repeat repair is a legitimate no-op, not a divergence.
+// schema v8 could not snapshot. It is RepairGateExemptions over a one-gate
+// set. It is intentionally separate from DeclareGate so a repeated
+// declaration can never extend its original applicability boundary.
 func (s *Store) RepairGateExemption(ctx context.Context, repo, gate, node string) error {
+	return s.RepairGateExemptions(ctx, repo, node, []string{gate})
+}
+
+// RepairGateExemptions adds the exemptions that a declaration made before
+// schema v8 could not snapshot, for a set of gates on one node, all or
+// nothing. From schema v13 on it is one command through the one write path,
+// with one gate.exemption-repaired draft per gate; on v8..v12 every row is
+// written in one SQL transaction. The caller names each gate once — a
+// repeated name would append a second, redundant event — and the write
+// surface owns the incident-repair preconditions.
+//
+// The fold these events land through (repairGateExemptionProjection,
+// project.go) is idempotent over the row it writes — the same guarantee the
+// direct write it replaces made — so a repeat repair is a legitimate no-op,
+// not a divergence. Each draft folds its own row, so several drafts on one
+// subject in one command are independent of each other.
+func (s *Store) RepairGateExemptions(ctx context.Context, repo, node string, gates []string) error {
 	if s.version < 8 {
 		return fmt.Errorf("store: gate exemptions require schema v8")
 	}
+	if len(gates) == 0 {
+		return nil
+	}
 	if s.version < 13 {
-		if _, err := s.db.ExecContext(ctx,
-			`INSERT INTO gate_exemptions (repo,gate,node) VALUES (?,?,?)
-			 ON CONFLICT (repo,gate,node) DO NOTHING`, repo, gate, node); err != nil {
-			return fmt.Errorf("store: repair exemption for gate %s on %s: %w", gate, node, err)
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("store: begin exemption repair on %s: %w", node, err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		for _, gate := range gates {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO gate_exemptions (repo,gate,node) VALUES (?,?,?)
+				 ON CONFLICT (repo,gate,node) DO NOTHING`, repo, gate, node); err != nil {
+				return fmt.Errorf("store: repair exemption for gate %s on %s: %w", gate, node, err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("store: commit exemption repair on %s: %w", node, err)
 		}
 		return nil
 	}
 	_, err := s.Commit(ctx, Request{Actor: ActorHuman, Env: Env{Repo: repo}},
 		func(context.Context, *Tx) ([]Draft, error) {
-			return []Draft{{
-				Type:    TypeGateExemptionRepaired,
-				Subject: node,
-				Payload: GateExemptionRepaired{Gate: gate},
-			}}, nil
+			drafts := make([]Draft, 0, len(gates))
+			for _, gate := range gates {
+				drafts = append(drafts, Draft{
+					Type:    TypeGateExemptionRepaired,
+					Subject: node,
+					Payload: GateExemptionRepaired{Gate: gate},
+				})
+			}
+			return drafts, nil
 		})
 	return err
 }

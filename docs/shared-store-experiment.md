@@ -120,6 +120,10 @@ recorded receipt boundary cannot acquire a fresh exemption on recheck. Missing
 history that prevents observation reconstruction fails rather than granting an
 unproven exemption. Owner-attested original-declaration-boundary repair is
 unchanged and does not become receiving-adoption repair.
+`wip plumbing gate repair` now takes a set of gates on one node. Gates in the
+set do not block each other's repair. The set form does not add repair at the
+receiving boundary for gates that arrived by sync before `gate.adopted`
+existed.
 
 Disposable coverage, without hosted data or credentials:
 

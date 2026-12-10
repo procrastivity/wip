@@ -55,11 +55,26 @@ func DeclareGate(ctx context.Context, s *store.Store, repo, gate string, scale s
 }
 
 // RepairGateExemption restores one prospective exemption that a declaration
-// made before schema v8 could not snapshot. It accepts only a Done node at the
-// gate's bound scale whose other own and enclosing gates are already satisfied.
-// The repair is configuration, never a false gate close, and since store v13 it
-// is a `gate.exemption-repaired` event rather than a direct table write.
+// made before schema v8 could not snapshot. It is RepairGateExemptions over a
+// one-gate set, kept so single-gate callers read as they always have.
 func RepairGateExemption(ctx context.Context, s *store.Store, repo, gate, locator string) (store.Node, error) {
+	return RepairGateExemptions(ctx, s, repo, []string{gate}, locator)
+}
+
+// RepairGateExemptions restores the prospective exemptions that a declaration
+// made before schema v8 could not snapshot, for a set of gates on one node. It
+// accepts only a Done node at every gate's bound scale whose other own and
+// enclosing gates are already satisfied. The gates in the set do not count as
+// prerequisites of each other: two gates that each missed their exemption
+// would otherwise each block the other's repair. The repair is all or
+// nothing — a refusal appends no event — and it is configuration, never a
+// false gate close: since store v13 it is one `gate.exemption-repaired` event
+// per gate, in one command, rather than a direct table write.
+func RepairGateExemptions(ctx context.Context, s *store.Store, repo string, gates []string, locator string) (store.Node, error) {
+	gates = UniqueGateNames(gates)
+	if len(gates) == 0 {
+		return store.Node{}, wiperr.New("validation.missing-gate-name", "a gate repair needs at least one gate name")
+	}
 	n, err := ResolveNode(ctx, s.View, repo, locator)
 	if err != nil {
 		return store.Node{}, err
@@ -72,60 +87,89 @@ func RepairGateExemption(ctx context.Context, s *store.Store, repo, gate, locato
 	if err != nil {
 		return store.Node{}, err
 	}
-	var bound store.Scale
+	bound := make(map[string]store.Scale, len(declared))
 	for _, d := range declared {
-		if d.Gate == gate {
-			bound = d.Scale
-			break
+		if _, seen := bound[d.Gate]; !seen {
+			bound[d.Gate] = d.Scale
 		}
 	}
-	if bound == "" {
-		return store.Node{}, wiperr.New("validation.gate-not-declared", fmt.Sprintf("%q is not a gate this repo declares", gate))
-	}
-	if n.Kind != bound {
-		return store.Node{}, wiperr.New("refusal.gate-repair-scale", fmt.Sprintf(
-			"%s binds to %s scale and cannot exempt %s %s", gate, bound, n.Kind, locator))
+	for _, gate := range gates {
+		scale, ok := bound[gate]
+		if !ok {
+			return store.Node{}, wiperr.New("validation.gate-not-declared", fmt.Sprintf("%q is not a gate this repo declares", gate))
+		}
+		if n.Kind != scale {
+			return store.Node{}, wiperr.New("refusal.gate-repair-scale", fmt.Sprintf(
+				"%s binds to %s scale and cannot exempt %s %s", gate, scale, n.Kind, locator))
+		}
 	}
 	if n.Lifecycle != store.Done {
 		return store.Node{}, wiperr.New("refusal.gate-repair-lifecycle", fmt.Sprintf(
 			"%s is %s; only Done nodes can receive a repaired gate exemption", locator, n.Lifecycle))
 	}
 
-	exempt, err := s.GateExempt(ctx, repo, n.ID, gate)
-	if err != nil {
-		return store.Node{}, err
+	inSet := make(map[string]bool, len(gates))
+	pending := make([]string, 0, len(gates))
+	for _, gate := range gates {
+		inSet[gate] = true
+		exempt, err := s.GateExempt(ctx, repo, n.ID, gate)
+		if err != nil {
+			return store.Node{}, err
+		}
+		if exempt {
+			continue
+		}
+		satisfied, err := s.GateSatisfied(ctx, repo, n.ID, gate)
+		if err != nil {
+			return store.Node{}, err
+		}
+		if satisfied {
+			return store.Node{}, wiperr.New("refusal.gate-already-satisfied",
+				fmt.Sprintf("%s is already satisfied on %s", gate, locator))
+		}
+		pending = append(pending, gate)
 	}
-	if exempt {
+	if len(pending) == 0 {
 		return n, nil
 	}
-	satisfied, err := s.GateSatisfied(ctx, repo, n.ID, gate)
-	if err != nil {
-		return store.Node{}, err
-	}
-	if satisfied {
-		return store.Node{}, wiperr.New("refusal.gate-already-satisfied",
-			fmt.Sprintf("%s is already satisfied on %s", gate, locator))
-	}
 
+	// A requirement for a gate in the set is skipped even when that gate is
+	// already exempt: its own requirement is then exempt (or closed), never
+	// open, so skipping it changes nothing.
 	requirements, err := s.EffectiveGateRequirements(ctx, n)
 	if err != nil {
 		return store.Node{}, err
 	}
 	for _, requirement := range requirements {
-		if requirement.Subject.ID == n.ID && requirement.Gate == gate {
+		if requirement.Subject.ID == n.ID && inSet[requirement.Gate] {
 			continue
 		}
 		if requirement.State == store.GateRequirementOpen {
 			return store.Node{}, wiperr.New("refusal.gate-repair-prerequisite", fmt.Sprintf(
 				"%s was not sealed before %s became operative: %s is open on %s",
-				locator, gate, requirement.Gate, requirement.Subject.Locator))
+				locator, strings.Join(pending, ", "), requirement.Gate, requirement.Subject.Locator))
 		}
 	}
 
-	if err := s.RepairGateExemption(ctx, repo, gate, n.ID); err != nil {
+	if err := s.RepairGateExemptions(ctx, repo, n.ID, pending); err != nil {
 		return store.Node{}, err
 	}
 	return n, nil
+}
+
+// UniqueGateNames drops repeated gate names and keeps each name at its first
+// position, so a repeated name is one requested gate, not two events.
+func UniqueGateNames(gates []string) []string {
+	out := make([]string, 0, len(gates))
+	seen := make(map[string]bool, len(gates))
+	for _, gate := range gates {
+		if seen[gate] {
+			continue
+		}
+		seen[gate] = true
+		out = append(out, gate)
+	}
+	return out
 }
 
 // CloseGate closes a declared gate against a node. The recorded scale is

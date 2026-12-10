@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -326,9 +327,9 @@ func openRepo(cmd *cobra.Command) (*store.Store, store.Repo, error) {
 
 func repairCommand(streams *iostreams.Streams) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "repair <gate-name> <locator>",
-		Short: "repair a missed prospective exemption without closing the gate",
-		Args:  cobra.ExactArgs(2),
+		Use:   "repair <gate-name>... <locator>",
+		Short: "repair missed prospective exemptions without closing the gates",
+		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			flags := cliflags.FromContext(cmd.Context())
 			s, repo, err := openRepo(cmd)
@@ -337,23 +338,30 @@ func repairCommand(streams *iostreams.Streams) *cobra.Command {
 			}
 			defer func() { _ = s.Close() }()
 
-			n, err := writesurface.RepairGateExemption(cmd.Context(), s, repo.ID, args[0], args[1])
+			locator := args[len(args)-1]
+			gates := writesurface.UniqueGateNames(args[:len(args)-1])
+			n, err := writesurface.RepairGateExemptions(cmd.Context(), s, repo.ID, gates, locator)
 			if err != nil {
 				return err
 			}
 			if flags.JSON {
 				b, err := json.Marshal(struct {
-					Gate  string `json:"gate"`
-					Node  string `json:"node"`
-					Scale string `json:"scale"`
-				}{Gate: args[0], Node: n.ID, Scale: string(n.Kind)})
+					Gate  string   `json:"gate"`
+					Gates []string `json:"gates"`
+					Node  string   `json:"node"`
+					Scale string   `json:"scale"`
+				}{Gate: gates[0], Gates: gates, Node: n.ID, Scale: string(n.Kind)})
 				if err != nil {
 					return err
 				}
 				_, err = fmt.Fprintln(streams.Out, string(b))
 				return err
 			}
-			_, err = fmt.Fprintf(streams.Out, "repaired %s exemption on %s\n", args[0], args[1])
+			noun := "exemption"
+			if len(gates) > 1 {
+				noun = "exemptions"
+			}
+			_, err = fmt.Fprintf(streams.Out, "repaired %s %s on %s\n", strings.Join(gates, ", "), noun, locator)
 			return err
 		},
 	}
