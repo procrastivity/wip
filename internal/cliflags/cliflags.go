@@ -1,6 +1,6 @@
-// Package cliflags carries root-level CLI flags from PersistentPreRunE down to
-// verbs via context. This includes the presentation flags and the explicit
-// experimental wipd profile opt-in.
+// Package cliflags carries the root-level global flags (--json,
+// -v/--verbose, --as-role) from root's PersistentPreRunE down to every verb
+// via context. A verb never redeclares any of them.
 package cliflags
 
 import "context"
@@ -9,9 +9,8 @@ type contextKey struct{}
 
 // Flags is the set of global flag values threaded through context.
 type Flags struct {
-	JSON                    bool
-	Verbose                 bool
-	ExperimentalWipdProfile string
+	JSON    bool
+	Verbose bool
 
 	// AsRole is the role name this invocation acts as (`--as-role`, or the
 	// WIP_AS_ROLE environment the agent harness sets once per role session);

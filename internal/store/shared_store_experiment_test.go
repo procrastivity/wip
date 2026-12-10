@@ -82,7 +82,7 @@ func labCLICommand(t *testing.T, p labPair, ok bool, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(cliBinary(t), args...)
 	cmd.Dir = p.dir
-	cmd.Env = append(os.Environ(), "WIP_DB_PATH="+p.db, "WIP_AS_ROLE=", "WIP_EXPERIMENTAL_WIPD_PROFILE=")
+	cmd.Env = append(os.Environ(), "WIP_DB_PATH="+p.db, "WIP_AS_ROLE=")
 	out, err := cmd.CombinedOutput()
 	if (err == nil) != ok {
 		t.Fatalf("CLI %v: %v: %s", args, err, out)

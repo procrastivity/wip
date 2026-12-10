@@ -149,7 +149,6 @@ func TestMatterCreateRegistrationsStayInsideLegacyAndM5Boundaries(t *testing.T) 
 		t.Fatalf("scan production registrations: %v", err)
 	}
 	want := map[string]bool{
-		"internal/verbs/matter/matter.go":          true,
 		"internal/wipdauthority/birth_registry.go": true,
 	}
 	seen := make(map[string]bool, len(want))

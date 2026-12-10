@@ -1169,7 +1169,7 @@ func TestLaravelInitOnboardingCLI(t *testing.T) {
 			}
 			cmd := exec.Command("python3", driver, cliBinary(t), "init")
 			cmd.Dir = c.host.dir
-			cmd.Env = append(os.Environ(), "HOME="+c.config, "XDG_CONFIG_HOME="+c.config, "WIP_DB_PATH="+c.host.db, "WIP_AS_ROLE=", "WIP_EXPERIMENTAL_WIPD_PROFILE=")
+			cmd.Env = append(os.Environ(), "HOME="+c.config, "XDG_CONFIG_HOME="+c.config, "WIP_DB_PATH="+c.host.db, "WIP_AS_ROLE=")
 			raw, err := json.Marshal(steps)
 			if err != nil {
 				t.Fatal(err)
@@ -1655,7 +1655,7 @@ func (c syncCLI) command(t *testing.T, ok bool, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(cliBinary(t), args...)
 	cmd.Dir = c.host.dir
-	cmd.Env = append(os.Environ(), "WIP_DB_PATH="+c.host.db, "XDG_CONFIG_HOME="+c.config, "WIP_AS_ROLE=", "WIP_EXPERIMENTAL_WIPD_PROFILE=")
+	cmd.Env = append(os.Environ(), "WIP_DB_PATH="+c.host.db, "XDG_CONFIG_HOME="+c.config, "WIP_AS_ROLE=")
 	var diagnostics bytes.Buffer
 	cmd.Stderr = &diagnostics
 	out, err := cmd.Output()
