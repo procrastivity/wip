@@ -207,8 +207,10 @@ and `start` but never `next --set` had no row, so live work was invisible.
   writes nothing for it.
 - **A follow-up commit, not part of `dispatch.opened`.** A refresh is already
   several commits; the attention write is one more, and each attention write
-  is atomic in itself. If it fails, refresh returns the error and the
-  dispatch stays open; the next refresh continues it and does not retry. The
+  is atomic in itself. If it fails, attention is best effort: refresh keeps
+  the render result, prints `warning: attention not reported: <err>` on stderr
+  (`attentionError` in `--json`), and exits 0. The dispatch stays open; the
+  next refresh continues it and does not retry. The
   check-then-set for an absent cursor can lose to a `next --set` in the same
   worktree at the same instant. That race is accepted: it is one worktree and
   advisory data.

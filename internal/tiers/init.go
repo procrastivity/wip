@@ -2,6 +2,7 @@ package tiers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -87,13 +88,22 @@ func initExistingClone(ctx context.Context, s *store.Store, actor store.Actor, c
 		// reuses a pruned name finds the old row; re-attach it rather than
 		// birth a second one (step-06, worktree.reattached).
 		req := store.Request{Actor: actor, Env: store.Env{Repo: repo.ID}}
-		if _, err := s.Commit(ctx, req, func(_ context.Context, _ *store.Tx) ([]store.Draft, error) {
+		if _, err := s.Commit(ctx, req, func(ctx context.Context, tx *store.Tx) ([]store.Draft, error) {
+			// Re-check inside the transaction: a racing init may have
+			// re-attached the row since the read above.
+			if still, err := tx.WorktreeDetached(ctx, wt.ID); err != nil {
+				return nil, err
+			} else if !still {
+				return nil, store.ErrNoEvent
+			}
 			return []store.Draft{{
 				Type:    store.TypeWorktreeReattached,
 				Subject: wt.ID,
 				Payload: store.WorktreeReattached{Clone: clone.ID},
 			}}, nil
-		}); err != nil {
+		}); errors.Is(err, store.ErrNoEvent) {
+			return InitResult{Repo: repo, Clone: clone, Worktree: wt, AlreadyInitialized: true}, nil
+		} else if err != nil {
 			return InitResult{}, err
 		}
 		return InitResult{Repo: repo, Clone: clone, Worktree: wt, Reattached: true}, nil

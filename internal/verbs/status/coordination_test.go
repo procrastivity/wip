@@ -287,7 +287,7 @@ func TestHiddenSummary(t *testing.T) {
 		{nil, ""},
 		{map[store.AttentionClass]int{store.AttentionEnded: 1}, "1 ended attention report"},
 		{map[store.AttentionClass]int{store.AttentionStale: 2}, "2 stale attention reports"},
-		{map[store.AttentionClass]int{store.AttentionGone: 1, store.AttentionEnded: 7, store.AttentionUnresolved: 1}, "9 hidden attention reports (7 ended, 1 unresolved, 1 gone)"},
+		{map[store.AttentionClass]int{store.AttentionEnded: 7, store.AttentionStale: 1, store.AttentionUnresolved: 1}, "9 hidden attention reports (7 ended, 1 stale, 1 unresolved)"},
 	} {
 		if got := hiddenSummary(tc.in); got != tc.want {
 			t.Errorf("hiddenSummary(%v) = %q, want %q", tc.in, got, tc.want)

@@ -64,7 +64,7 @@ func Command(streams *iostreams.Streams) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return write(streams.Out, flags.JSON, len(args) == 1, out)
+			return finish(streams, flags.JSON, len(args) == 1, out)
 		},
 	}
 	surface.Annotate(cmd, surface.Plumbing)
@@ -82,6 +82,25 @@ type outcome struct {
 	// re-sent, at Revision.
 	Reasserted bool
 	Revision   int64
+	// AttentionError is why the attention step failed after the render
+	// succeeded; empty when it ran clean.
+	AttentionError string
+}
+
+// reportAttentionStep is the attention step run, a seam for tests.
+var reportAttentionStep = reportAttention
+
+// finish prints the outcome, then the attention warning on stderr when the
+// attention step failed: attention is best effort, so refresh still exits 0.
+func finish(streams *iostreams.Streams, jsonOut, located bool, out outcome) error {
+	if err := write(streams.Out, jsonOut, located, out); err != nil {
+		return err
+	}
+	if out.AttentionError != "" {
+		_, err := fmt.Fprintf(streams.Err, "warning: attention not reported: %s\n", out.AttentionError)
+		return err
+	}
+	return nil
 }
 
 // run is RunE without process setup (working directory, store path), so
@@ -101,14 +120,22 @@ func run(ctx context.Context, s *store.Store, cur render.Current, actor store.Ac
 	if !result.Opened {
 		return out, nil
 	}
-	return reportAttention(ctx, s, cur, actor, out)
+	// Best effort: the render succeeded and its files are on disk, so a
+	// failed attention write is reported, not returned.
+	reported, err := reportAttentionStep(ctx, s, cur, actor, out)
+	if err != nil {
+		out.AttentionError = err.Error()
+		return out, nil
+	}
+	return reported, nil
 }
 
 // reportAttention runs after a bare refresh opened a new dispatch. It is its
 // own commit, after dispatch.opened: render.OpenOrReuse owns that commit, and
 // a refresh already spans several (dispatch.opened, render.performed). Each
 // write below is atomic in itself; if it fails, the dispatch stays open with
-// no attention reported, which is how refresh behaved before.
+// no attention reported. run treats the failure as best effort: it warns and
+// still returns the render result.
 func reportAttention(ctx context.Context, s *store.Store, cur render.Current, actor store.Actor, out outcome) (outcome, error) {
 	rs := readsurface.Current{Repo: cur.Repo, Clone: cur.Clone, Worktree: cur.Worktree}
 	node, exists, err := s.CursorRow(ctx, cur.Clone.ID, cur.Worktree.ID)
@@ -174,11 +201,13 @@ func write(w io.Writer, jsonOut, located bool, out outcome) error {
 			GeneratedFiles      []string `json:"generatedFiles"`
 			CursorSet           string   `json:"cursorSet,omitempty"`
 			AttentionReasserted bool     `json:"attentionReasserted,omitempty"`
+			AttentionError      string   `json:"attentionError,omitempty"`
 		}{
 			Dispatch: result.DispatchID, ScratchDir: result.ScratchDir,
 			Opened: result.Opened, Superseded: result.Superseded, Rendered: result.Rendered,
 			GeneratedFiles: nonNil(result.GeneratedFiles),
 			CursorSet:      out.CursorSet, AttentionReasserted: out.Reasserted,
+			AttentionError: out.AttentionError,
 		})
 		if err != nil {
 			return err

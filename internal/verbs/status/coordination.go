@@ -41,6 +41,11 @@ type attentionRow struct {
 	// Checked is true when git liveness ran for this row's Clone, so a false
 	// Gone means "git still has this worktree", not "nobody looked".
 	Checked bool
+	// OtherClone names the row's Clone (its label, else its ID) when that is
+	// not the Clone status runs in; "" for the current Clone. `clone prune`
+	// acts only on the Clone it runs in, so advice about another Clone's
+	// worktree must name it.
+	OtherClone string
 	// Detached is true for a local row whose Worktree `clone prune` detached.
 	Detached bool
 	// Attached is true when the row attends an in-progress node, so the
@@ -106,7 +111,7 @@ func attentionByRepo(ctx context.Context, v store.View, view tiers.StatusView, c
 			if err != nil {
 				return nil, err
 			}
-			out[rs.Repo.ID] = attend(ctx, v, a, content[rs.Repo.ID].InProgress, dispatches, nil, "")
+			out[rs.Repo.ID] = attend(ctx, v, a, content[rs.Repo.ID].InProgress, dispatches, nil, nil, "")
 		}
 		return out, nil
 	}
@@ -121,7 +126,7 @@ func attentionByRepo(ctx context.Context, v store.View, view tiers.StatusView, c
 	if err != nil {
 		return nil, err
 	}
-	out[repo] = attend(ctx, v, a, content[repo].InProgress, dispatches, gone, cursorNode)
+	out[repo] = attend(ctx, v, a, content[repo].InProgress, dispatches, gone, checked, cursorNode)
 	return out, nil
 }
 
@@ -178,8 +183,20 @@ func loadAttention(ctx context.Context, v store.View, repo string, opts store.Co
 	if cursorNode != "" {
 		a.HereTarget = nodeTarget(ctx, v, cursorNode)
 	}
+	labels := map[string]string{}
 	for _, d := range c.ReportedAttention {
 		row := attentionRow{ReportedAttentionDetail: d, Checked: d.Local && checked[d.Clone]}
+		if d.Local && d.Clone != here.Clone {
+			label, ok := labels[d.Clone]
+			if !ok {
+				label = d.Clone
+				if cl, err := v.Clone(ctx, d.Clone); err == nil && cl.Label != "" {
+					label = cl.Label
+				}
+				labels[d.Clone] = label
+			}
+			row.OtherClone = label
+		}
 		if d.Node != "" {
 			row.Target = nodeTarget(ctx, v, d.Node)
 		}
@@ -198,24 +215,20 @@ func loadAttention(ctx context.Context, v store.View, repo string, opts store.Co
 // attended node) and this store's location; the attachment rules are
 // attachAttending's.
 //
-// An open Matter dispatch attends its Matter unless `clone prune` detached
-// its worktree or git liveness found the worktree deleted. cursorNode covers
+// An open Matter dispatch attends its Matter unless git liveness found the
+// worktree deleted, or `clone prune` detached it and liveness cannot vouch
+// that git still lists it (a detached name reused before `wip init` is live). cursorNode covers
 // a current worktree whose cursor predates attention reports (no here row):
 // it attends when its node is still live (planned or in progress). Like
 // every orientation read here it is best effort and never fails status.
-func attend(ctx context.Context, v store.View, a repoAttention, inProgress []store.Node, dispatches []store.OpenMatterDispatch, gone map[string]bool, cursorNode string) repoAttention {
+func attend(ctx context.Context, v store.View, a repoAttention, inProgress []store.Node, dispatches []store.OpenMatterDispatch, gone, checked map[string]bool, cursorNode string) repoAttention {
 	if len(inProgress) == 0 {
 		return a
 	}
 	// Only dispatch attenders carry loc, and they are local, so no line
 	// prints its label: an unreadable location costs nothing visible.
 	loc, _ := v.Location(ctx)
-	var live []store.OpenMatterDispatch
-	for _, d := range dispatches {
-		if !d.Detached && !gone[d.Worktree] {
-			live = append(live, d)
-		}
-	}
+	live := liveDispatches(dispatches, gone, checked)
 	hereCursor := ""
 	if cursorNode != "" && a.Here.Worktree != "" && !hasHereRow(a) {
 		if n, err := v.Node(ctx, cursorNode); err == nil && (n.Lifecycle == store.Planned || n.Lifecycle == store.InProgress) {
@@ -240,6 +253,19 @@ func attend(ctx context.Context, v store.View, a repoAttention, inProgress []sto
 		return c
 	}
 	return attachAttending(a, inProgress, live, loc, hereCursor, chain)
+}
+
+// liveDispatches keeps the dispatches that still attend: those whose
+// worktree git has not lost. A detached worktree stays out unless liveness
+// ran for its Clone and git still lists it (a name reused before `wip init`).
+func liveDispatches(dispatches []store.OpenMatterDispatch, gone, checked map[string]bool) []store.OpenMatterDispatch {
+	var live []store.OpenMatterDispatch
+	for _, d := range dispatches {
+		if !gone[d.Worktree] && (!d.Detached || checked[d.Clone]) {
+			live = append(live, d)
+		}
+	}
+	return live
 }
 
 func hasHereRow(a repoAttention) bool {
@@ -553,11 +579,20 @@ func rowWarning(r attentionRow) string {
 	case r.Class == store.AttentionHere && finishedState(r.State):
 		return fmt.Sprintf("  warning: here: cursor on finished work (%s is %s) — wip plumbing next --set|--clear", r.Target, r.State)
 	case r.Local && r.Checked && !r.Gone && finishedState(r.State):
-		return fmt.Sprintf("  warning: %s: cursor on finished work (%s is %s) — wip plumbing next --set|--clear in that worktree", r.Name, r.Target, r.State)
-	case r.Local && abandoned(r):
-		return fmt.Sprintf("  warning: %s: worktree deleted with unfinished work (%s) — wip plumbing clone prune", r.Name, r.Target)
+		return fmt.Sprintf("  warning: %s%s: cursor on finished work (%s is %s) — wip plumbing next --set|--clear in that worktree", r.Name, inClone(r, " (clone %q)"), r.Target, r.State)
+	case abandoned(r):
+		return fmt.Sprintf("  warning: %s: worktree deleted with unfinished work (%s) — wip plumbing clone prune%s", r.Name, r.Target, inClone(r, " in clone %q"))
 	}
 	return ""
+}
+
+// inClone is format filled with the row's other Clone, or "" for a row of the
+// current Clone.
+func inClone(r attentionRow, format string) string {
+	if r.OtherClone == "" {
+		return ""
+	}
+	return fmt.Sprintf(format, r.OtherClone)
 }
 
 // digestRowText is one digest row: worktree, its location when it is not
@@ -662,7 +697,7 @@ func ago(seconds *int64) string {
 func hiddenSummary(counts map[store.AttentionClass]int) string {
 	total := 0
 	var parts []string
-	for _, class := range []store.AttentionClass{store.AttentionEnded, store.AttentionStale, store.AttentionUnresolved, store.AttentionGone} {
+	for _, class := range []store.AttentionClass{store.AttentionEnded, store.AttentionStale, store.AttentionUnresolved} {
 		if n := counts[class]; n > 0 {
 			total += n
 			parts = append(parts, fmt.Sprintf("%d %s", n, class))

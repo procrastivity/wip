@@ -278,7 +278,7 @@ row. The fix keeps every stored row and decides what to show at read time.
   in-progress line names who attends it (`here`, `active` or
   `awaiting-gates` rows on it or a descendant, open Matter dispatches on
   this host). A row on such a line leaves the `Reported attention` block.
-  Ended, stale and unresolved rows are counted in the `--full` footer; a
+  Ended, stale and unresolved rows are counted in the digest footer, which points at `--full`; a
   gone row is a warning.
   An ended row of a detached worktree is not counted: prune already dealt
   with it, and counting it would grow the footer forever. `--full` and JSON

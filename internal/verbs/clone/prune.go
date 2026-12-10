@@ -122,6 +122,10 @@ func Prune(ctx context.Context, s *store.Store, actor store.Actor, clone store.C
 				continue
 			}
 			out := PruneEntry{Worktree: e.Worktree, Name: e.Name}
+			// Cause 0 is the command's origin, the store's form for events with
+			// no causal relation to an earlier draft. An already-detached entry
+			// has no detach of its own to point at, so its cursor.moved stays at
+			// the origin; only an entry with its own detach draft chains to it.
 			cause := 0
 			if !detached {
 				cause = len(drafts)
@@ -203,7 +207,15 @@ func pruneCommand(streams *iostreams.Streams) *cobra.Command {
 			defer func() { _ = s.Close() }()
 
 			actor := store.ActorFor(flags.AsRole)
-			clone, found, err := tiers.ResolveCurrentClone(cmd.Context(), s, actor, dir)
+			// --dry-run writes nothing: ResolveCurrentClone may commit
+			// repo.key-adopted, so a dry run uses the read-only lookup.
+			resolve := tiers.ResolveCurrentClone
+			if dryRun {
+				resolve = func(ctx context.Context, s *store.Store, _ store.Actor, dir string) (store.Clone, bool, error) {
+					return tiers.LookupCurrentClone(ctx, s.View, dir)
+				}
+			}
+			clone, found, err := resolve(cmd.Context(), s, actor, dir)
 			if err != nil {
 				return err
 			}
