@@ -599,6 +599,8 @@ func (a *Adapter) request(ctx context.Context, operation, query string, variable
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, tracker.RequestTimeout)
+	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, a.baseURL, bytes.NewReader(body))
 	if err != nil {
 		return err

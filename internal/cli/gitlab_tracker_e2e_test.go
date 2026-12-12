@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/procrastivity/wip/internal/store"
 	"github.com/procrastivity/wip/internal/tracker"
@@ -169,6 +170,73 @@ func gitlabCLIProviders(fake *gitlabCLIFake) *tracker.Registry {
 		Client:  &http.Client{Transport: gitlabCLIRoundTripFunc(fake.roundTrip)},
 	}))
 	return providers
+}
+
+func TestGitLabTimeoutPreservesSealAndReconcilesCreate(t *testing.T) {
+	_, dbPath := chdirToGitRepo(t, "gitlab-timeout")
+	fake := &gitlabCLIFake{t: t}
+	client := &http.Client{Timeout: 100 * time.Millisecond}
+	client.Transport = gitlabCLIRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		response, err := fake.roundTrip(req)
+		if req.Method != http.MethodPost && !strings.HasSuffix(req.URL.Path, "/issues/7") {
+			return response, err
+		}
+		// The provider applied the create, but its response never arrived.
+		_ = response.Body.Close()
+		select {
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		case <-time.After(3 * time.Second):
+			t.Fatal("request did not time out")
+			return nil, nil
+		}
+	})
+	providers := tracker.NewRegistry()
+	providers.Register("gitlab", gitlabtracker.Factory(gitlabtracker.Options{
+		BaseURL: "https://api.gitlab.test/api/v4", Token: "test-token", Client: client,
+	}))
+	run := func(args ...string) string {
+		t.Helper()
+		return mustRunStartTransition(t, providers, args...).stdout
+	}
+	run("init", "--json")
+	run("plumbing", "outbox", "backend", "gitlab")
+	matter := mustJSON[nodePayload](t, run("plumbing", "matter", "create", "--title", "Timeout", "--locator", "timeout", "--json"))
+	run("plumbing", "bind", "timeout", gitlabCLIRef)
+	run("plumbing", "start", "timeout")
+	finished := mustJSON[struct{ Alignment tracker.AlignmentReport }](t, run("plumbing", "finish", "timeout", "--json"))
+	items := finished.Alignment.Items
+	if len(items) != 1 || items[0].Classification != tracker.AlignmentUnavailable || !strings.Contains(items[0].Reason, "deadline exceeded") {
+		t.Fatalf("alignment = %+v", items)
+	}
+	s := openTestStore(t, dbPath)
+	node, err := s.Node(context.Background(), matter.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if completion, err := s.NodeCompletion(context.Background(), node); err != nil || !completion.Sealed {
+		t.Fatalf("completion = %+v, err = %v", completion, err)
+	}
+
+	added := mustJSON[struct{ ID string }](t, run("plumbing", "backlog", "add", "--title", "Reconcile GitLab create", "--provenance", "intake", "--json"))
+	entry := mustJSON[struct{ Outbox string }](t, run("plumbing", "backlog", "delegate", added.ID, "--json"))
+	run("plumbing", "outbox", "approve", entry.Outbox)
+	flush := func() []tracker.EntryResult {
+		return mustJSON[tracker.Report](t, run("plumbing", "outbox", "flush", "--json")).Entries
+	}
+	if got := flush(); len(got) != 1 || got[0].ID != entry.Outbox || got[0].State != "queued" || !strings.Contains(got[0].Reason, "deadline exceeded") {
+		t.Fatalf("timeout report = %+v", got)
+	}
+	if got := flush(); len(got) != 0 {
+		t.Fatalf("unexpected automatic retry: %+v", got)
+	}
+	run("plumbing", "outbox", "retry", entry.Outbox)
+	if got := flush(); len(got) != 1 || got[0].ID != entry.Outbox || got[0].State != "converged" {
+		t.Fatalf("reconciliation = %+v", got)
+	}
+	if len(fake.calls) != 4 || !strings.HasPrefix(fake.calls[3], "GET "+gitlabCLIBase+"/issues?") {
+		t.Fatalf("want alignment, lookup, create and one reconciliation lookup; got %v", fake.calls)
+	}
 }
 
 func TestGitLabCreateThroughCLIPersistsWebURLBinding(t *testing.T) {

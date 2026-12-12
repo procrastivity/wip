@@ -4,9 +4,14 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/procrastivity/wip/internal/store"
 )
+
+// RequestTimeout bounds one HTTP exchange, including the response body.
+// Keep the caller's context available for reconciliation and outbox commits.
+const RequestTimeout = 30 * time.Second
 
 // FactoryInput contains the provider-neutral values needed to construct one
 // provider seam.

@@ -667,6 +667,9 @@ func newTestAdapterWithInput(t *testing.T, input tracker.FactoryInput, handler f
 		if err := json.NewDecoder(request.Body).Decode(&decoded); err != nil {
 			t.Fatal(err)
 		}
+		if _, ok := request.Context().Deadline(); !ok {
+			t.Fatalf("unbounded Linear %s request", decoded.OperationName)
+		}
 		provided := handler(t, decoded)
 		status := provided.status
 		if status == 0 {
