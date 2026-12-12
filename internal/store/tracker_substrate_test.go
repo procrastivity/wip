@@ -222,11 +222,11 @@ func TestTrackerItemCreatedRetiresDelegatedStubAfterConfirmation(t *testing.T) {
 		t.Fatalf("active backlog after confirmation = %+v (err %v)", active, err)
 	}
 	all, err := h.Backlog(h.ctx, h.Repo)
-	if err != nil || len(all) != 1 || all[0].State != "delegated" {
+	if err != nil || len(all) != 1 || all[0].State != "delegated" || all[0].Reference != "GH-99" || all[0].Matter != "" {
 		t.Fatalf("historical delegated stub = %+v (err %v)", all, err)
 	}
 	queued, err := h.Outbox(h.ctx, h.Repo)
-	if err != nil || len(queued) != 1 || queued[0].State != "flushed" || queued[0].Attempts != 1 {
+	if err != nil || len(queued) != 1 || queued[0].State != "flushed" || queued[0].Attempts != 1 || queued[0].Ref != "GH-99" {
 		t.Fatalf("confirmed creation entry = %+v (err %v)", queued, err)
 	}
 
@@ -246,6 +246,41 @@ func TestTrackerItemCreatedRetiresDelegatedStubAfterConfirmation(t *testing.T) {
 	if err != nil || len(active) != 0 {
 		t.Fatalf("rebuilt active backlog = %+v (err %v)", active, err)
 	}
+	stub, found, err := h.BacklogEntry(h.ctx, h.Repo, entry)
+	if err != nil || !found || stub.Reference != "GH-99" || stub.Matter != "" {
+		t.Fatalf("rebuilt delegated reference = %+v (found %v, err %v)", stub, found, err)
+	}
+}
+
+func TestCreationReferenceRecoveredOnProjectionUpgrade(t *testing.T) {
+	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register[:19], 19)
+	entry := h.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Previously delivered"})
+	outbox := h.NewID()
+	h.commit(Draft{Type: TypeBacklogDelegated, Subject: entry, Payload: BacklogDelegated{
+		Outbox: outbox, IdempotencyKey: "backlog:" + entry,
+	}})
+	h.commit(Draft{Type: TypeTrackerItemCreated, Subject: outbox, Payload: TrackerItemCreated{Ref: "GH-87"}})
+	before, err := h.OutboxEntry(h.ctx, h.Repo, outbox)
+	if err != nil || before.Ref != "" || before.State != "flushed" {
+		t.Fatalf("legacy outbox = %+v (err %v)", before, err)
+	}
+	if err := h.setMeta(h.ctx, projectionVersionKey, "12"); err != nil {
+		t.Fatal(err)
+	}
+	log := h.rowsOf("events", "")
+	reopened, err := h.reopen(shipped(), latestVersion(shipped()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub, found, err := reopened.BacklogEntry(reopened.ctx, reopened.Repo, entry)
+	if err != nil || !found || stub.Reference != "GH-87" || stub.Matter != "" {
+		t.Fatalf("upgraded reference = %+v (found %v, err %v)", stub, found, err)
+	}
+	created, err := reopened.OutboxEntry(reopened.ctx, reopened.Repo, outbox)
+	if err != nil || created.Ref != "GH-87" || created.Attempts != 1 || created.State != "flushed" {
+		t.Fatalf("upgraded outbox = %+v (err %v)", created, err)
+	}
+	wantSameRows(t, "events through reference recovery", log, reopened.rowsOf("events", ""))
 }
 
 func TestOutboxLifecycleIsEventProjectedAndRetryPreservesIdentity(t *testing.T) {

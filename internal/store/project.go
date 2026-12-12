@@ -132,7 +132,7 @@ func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion 
 	case TypeTrackerAdhocProposed:
 		return projectAdhocCandidate(ctx, tx, ev)
 	case TypeTrackerItemCreated:
-		return recordTrackerItemCreated(ctx, tx, ev)
+		return recordTrackerItemCreated(ctx, tx, ev, schemaVersion)
 	case TypeTrackerStatePushed:
 		return recordTrackerStatePush(ctx, tx, ev)
 	case TypeTrackerStateObserved:
@@ -1465,7 +1465,7 @@ func recordTrackerStateObserved(ctx context.Context, tx *sql.Tx, ev Event) error
 	return exactlyRows(res, 1, ev)
 }
 
-func recordTrackerItemCreated(ctx context.Context, tx *sql.Tx, ev Event) error {
+func recordTrackerItemCreated(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion int) error {
 	var p TrackerItemCreated
 	if err := decodeStrict(ev, &p); err != nil {
 		return err
@@ -1477,9 +1477,7 @@ func recordTrackerItemCreated(ctx context.Context, tx *sql.Tx, ev Event) error {
 	// Which backlog entry this creation retires is a fact of the *payload*, not
 	// of the row's subject. A delegated create names its entry in both places —
 	// delegateBacklogEntry writes subject and payload.backlog from the same
-	// ev.Subject — so reading the payload changes nothing for any creation that
-	// could already exist, which is why no projectionVersion bump belongs with
-	// this change. An ad-hoc create has no backlog entry behind it at all: its
+	// ev.Subject. An ad-hoc create has no backlog entry behind it at all: its
 	// subject is the Repo and its payload carries no `backlog` key, so
 	// json_extract answers NULL and there is no stub to retire.
 	var backlog sql.NullString
@@ -1494,10 +1492,14 @@ func recordTrackerItemCreated(ctx context.Context, tx *sql.Tx, ev Event) error {
 		return fmt.Errorf("store: project %s creation entry: %w", ev.Type, err)
 	}
 
+	var ref any
+	if schemaVersion >= 20 {
+		ref = p.Ref
+	}
 	res, err := tx.ExecContext(ctx,
-		`UPDATE outbox_entries SET state='flushed',reason='',attempts=attempts+1,last_event=?
+		`UPDATE outbox_entries SET state='flushed',ref=?,reason='',attempts=attempts+1,last_event=?
 		 WHERE id=? AND repo=? AND kind='create' AND state IN ('queued','approved')`,
-		ev.ID, ev.Subject, ev.Repo)
+		ref, ev.ID, ev.Subject, ev.Repo)
 	if err != nil {
 		return fmt.Errorf("store: project %s outbox: %w", ev.Type, err)
 	}

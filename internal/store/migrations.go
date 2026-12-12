@@ -64,6 +64,7 @@ var register = []migration{
 	{version: 17, name: "advisory-ownership", stmts: v17Statements(), dataMigrate: initializeLocation},
 	{version: 18, name: "gate-adoption-preservation", stmts: v18Statements()},
 	{version: 19, name: "worktree-detach", stmts: v19Statements()},
+	{version: 20, name: "created-issue-reference", stmts: v20Statements()},
 }
 
 // latestVersion is the highest migration this binary carries.
@@ -102,7 +103,9 @@ func latestVersion(reg []migration) int {
 // may carry the candidates the older rules derived; the bump is what makes
 // the next open refold them away — the retroactive application a fold-rule
 // change is exactly for.
-const projectionVersion = 12
+// Version 13 retains creation references already present in tracker.item-created
+// events, including confirmations recorded before reference readback existed.
+const projectionVersion = 13
 
 // projectionVersionKey is where the store records the projection version it was
 // last folded under.

@@ -20,9 +20,9 @@ import (
 const (
 	// These sit above every shipped version, so `through(...)` never produces a
 	// register with two entries at one version. Bump them when a migration
-	// ships (v19, worktree-detach, is what moved them last).
-	syntheticV3Version = 20
-	syntheticV4Version = 21
+	// ships (v20, created-issue-reference, is what moved them last).
+	syntheticV3Version = 21
+	syntheticV4Version = 22
 )
 
 // Tests for the migration framework (step-09): versioned, forward-only,

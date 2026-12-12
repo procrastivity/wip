@@ -247,8 +247,8 @@ func TestBacklogAddUnderAutoWithABackendQueuesOneCreateThatWaitsForApproval(t *t
 	if flushedOne.exitCode != 0 {
 		t.Fatalf("outbox flush (one approved): exit=%d stderr=%q", flushedOne.exitCode, flushedOne.stderr)
 	}
-	if flushedOne.stdout != "flushed 1 outbox result(s)\n" {
-		t.Fatalf("outbox flush stdout = %q, want %q", flushedOne.stdout, "flushed 1 outbox result(s)\n")
+	if !strings.Contains(flushedOne.stdout, "created fake#1 for outbox "+entry.Outbox) || !strings.HasSuffix(flushedOne.stdout, "flushed 1 outbox result(s)\n") {
+		t.Fatalf("outbox flush stdout = %q", flushedOne.stdout)
 	}
 	if seam.deliveries != 1 {
 		t.Fatalf("seam.deliveries = %d, want 1", seam.deliveries)

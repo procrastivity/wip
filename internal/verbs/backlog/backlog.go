@@ -114,10 +114,11 @@ func entryJSON(e store.BacklogEntry) any {
 		OriginNode    string `json:"originNode,omitempty"`
 		Matter        string `json:"matter,omitempty"`
 		Outbox        string `json:"outbox,omitempty"`
+		Reference     string `json:"reference,omitempty"`
 	}{
 		ID: e.ID, Provenance: string(e.Provenance), State: e.State, Title: e.Title,
 		Detail: e.Detail, DeclineReason: e.DeclineReason, OriginNode: e.OriginNode,
-		Matter: e.Matter, Outbox: e.Outbox,
+		Matter: e.Matter, Outbox: e.Outbox, Reference: e.Reference,
 	}
 }
 
@@ -254,11 +255,12 @@ func showCommand(streams *iostreams.Streams) *cobra.Command {
 					OriginNode    string    `json:"originNode,omitempty"`
 					Matter        string    `json:"matter,omitempty"`
 					Outbox        string    `json:"outbox,omitempty"`
+					Reference     string    `json:"reference,omitempty"`
 					Findings      []finding `json:"findings"`
 				}{
 					ID: e.ID, Provenance: string(e.Provenance), State: e.State, Title: e.Title,
 					Detail: e.Detail, DeclineReason: e.DeclineReason, OriginNode: e.OriginNode,
-					Matter: e.Matter, Outbox: e.Outbox, Findings: findings,
+					Matter: e.Matter, Outbox: e.Outbox, Reference: e.Reference, Findings: findings,
 				})
 				if err != nil {
 					return err
@@ -279,6 +281,7 @@ func showCommand(streams *iostreams.Streams) *cobra.Command {
 				{"origin", e.OriginNode},
 				{"matter", e.Matter},
 				{"outbox", e.Outbox},
+				{"reference", e.Reference},
 			} {
 				if field.value == "" {
 					continue
@@ -359,6 +362,7 @@ func renderFull(streams *iostreams.Streams, entries []store.BacklogEntry) error 
 			{"origin", e.OriginNode},
 			{"matter", e.Matter},
 			{"outbox", e.Outbox},
+			{"reference", e.Reference},
 		} {
 			if field.value == "" {
 				continue
