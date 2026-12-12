@@ -848,6 +848,9 @@ func TestIssueStateWriteShapes(t *testing.T) {
 func newTestAdapter(t *testing.T, handler http.Handler) *Adapter {
 	t.Helper()
 	return newTestAdapterWithTransport(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if _, ok := request.Context().Deadline(); !ok {
+			t.Fatalf("unbounded GitLab %s request", request.Method)
+		}
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
 		return recorder.Result(), nil

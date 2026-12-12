@@ -451,6 +451,8 @@ func (a *Adapter) request(ctx context.Context, method, path string, input, outpu
 		}
 		body = bytes.NewReader(encoded)
 	}
+	ctx, cancel := context.WithTimeout(ctx, tracker.RequestTimeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, a.baseURL+path, body)
 	if err != nil {
 		return err
