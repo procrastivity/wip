@@ -370,13 +370,11 @@ next Matter finds them rather than rediscovering them.
   *means* is a `projection_version` bump and a refold, not a backfill over live
   primary data. It is recorded because the first person to write a v2 will reach
   for the `UPDATE` first.
-- **The backup copies `wip.db` and not the blob sidecar directory.** Content over
-  the spill threshold lives in `blobs/` beside the database and is referenced by
-  a `content` row, so restoring a backup restores rows pointing at files the
-  backup does not contain. It is harmless for the case the backup exists for — a
-  migration touches no blob, so the files are still there — and it is a real hole
-  for a backup kept and restored later, after `clean` has reaped orphans. Reaping
-  and backup retention are the same owner's problem.
+- **Migration rollback and retained recovery have different lifetimes.** The
+  automatic pre-migration copy contains only `wip.db`. Immediate rollback relies
+  on unchanged sibling blobs. For later recovery, [retain an independent database
+  and blob snapshot](../local-recovery.md). Live orphan cleanup need not pin files
+  for those snapshots or infer retention from old `.bak-*` files.
 
 ## Where this stands
 

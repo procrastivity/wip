@@ -143,6 +143,14 @@ For secret-free runtime Orb authentication, see [Wip connections in Amp Orbs](do
 for the named Amp provider, trusted-browser approval, renewal and logout. This
 currently requires the matching unreleased Wip Cloud implementation.
 
+## Recover a local store
+
+Stop writers and cleanup, then use `wip plumbing recovery backup` to retain
+the complete local database and its spilled content together. Use
+`wip plumbing recovery restore` to verify and recover into a new directory.
+See [backup, retention and restore](docs/local-recovery.md) before relying on
+a copy. Automatic migration backups contain only the database.
+
 ## Transfer work offline
 
 Use `wip export` and `wip import` to move selected Matter snapshots and backlog
