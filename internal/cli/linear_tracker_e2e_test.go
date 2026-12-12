@@ -20,6 +20,7 @@ const (
 	linearCLITeam         = "11111111-1111-4111-8111-111111111111"
 	linearCLIStartedState = "22222222-2222-4222-8222-222222222222"
 	linearCLIProject      = "33333333-3333-4333-8333-333333333333"
+	linearCLIBacklogState = "44444444-4444-4444-8444-444444444444"
 )
 
 type linearCLIRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -86,11 +87,12 @@ func linearDelegationReadback(t *testing.T, format string) {
 			}
 			response["data"] = map[string]any{"team": map[string]any{"states": map[string]any{"nodes": []any{
 				map[string]any{"id": linearCLIStartedState, "name": "In Progress", "type": "started", "position": 1},
+				map[string]any{"id": linearCLIBacklogState, "name": "Backlog", "type": "backlog", "position": 0},
 			}}}}
 		case "CreateIssue":
 			mutations++
 			input, ok := body.Variables["input"].(map[string]any)
-			if !ok || input["teamId"] != linearCLITeam || input["stateId"] != linearCLIStartedState || input["title"] != "Reconcile CLI create" || input["projectId"] != linearCLIProject {
+			if !ok || input["teamId"] != linearCLITeam || input["stateId"] != linearCLIBacklogState || input["title"] != "Reconcile CLI create" || input["projectId"] != linearCLIProject {
 				t.Fatalf("CreateIssue variables = %#v", body.Variables)
 			}
 			// Model an ambiguous server response after Linear accepted the write.

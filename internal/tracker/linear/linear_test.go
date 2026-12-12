@@ -40,8 +40,8 @@ func TestCreateUsesDeterministicUUIDAndConvergesOnReplay(t *testing.T) {
 			return gqlData(map[string]any{"issues": map[string]any{"nodes": []any{}}})
 		case "WorkflowStates":
 			return workflowResponse(
-				workflowState{ID: startedState2, Name: "Doing two", Type: "started", Position: 2},
-				workflowState{ID: startedState, Name: "Doing", Type: "started", Position: 1},
+				workflowState{ID: startedState2, Name: "Later", Type: "backlog", Position: 2},
+				workflowState{ID: startedState, Name: "Backlog", Type: "backlog", Position: 1},
 			)
 		case "CreateIssue":
 			mutations++
@@ -65,7 +65,7 @@ func TestCreateUsesDeterministicUUIDAndConvergesOnReplay(t *testing.T) {
 	})
 	entry := store.OutboxEntry{
 		Kind: "create", IdempotencyKey: "backlog:01ABC",
-		Payload: json.RawMessage(`{"title":"Keep the cursor visible","detail":"Show in-progress work.","provenance":"agent"}`),
+		Payload: json.RawMessage(`{"backlog":"01ABC","title":"Keep the cursor visible","detail":"Show in-progress work.","provenance":"agent"}`),
 	}
 	for attempt := 0; attempt < 2; attempt++ {
 		result, err := adapter.Deliver(context.Background(), entry)
