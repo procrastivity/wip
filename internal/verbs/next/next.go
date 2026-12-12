@@ -112,7 +112,7 @@ func command(streams *iostreams.Streams, aliasOf string) *cobra.Command {
 			if flags.JSON {
 				return renderJSON(cmd.Context(), streams, s.View, view, cur.Repo.ID, cur.Root)
 			}
-			return renderHuman(cmd.Context(), streams, s.View, view, cur.Root)
+			return renderHuman(cmd.Context(), streams, s.View, view, cur.Repo.ID, cur.Root)
 		},
 	}
 	cmd.Flags().StringVar(&set, "set", "", "move the cursor to <locator>, emitting cursor.moved")
@@ -132,6 +132,7 @@ func canonicalNoArgs(_ *cobra.Command, args []string) error {
 	return nil
 }
 
+// SetCursor only returns a target in the current Repo, so both navigation fields apply.
 func renderSet(ctx context.Context, streams *iostreams.Streams, v store.View, jsonMode bool, node store.Node, root string) error {
 	address, _, err := readsurface.Address(ctx, v, node)
 	if err != nil {
@@ -182,7 +183,7 @@ func renderClear(streams *iostreams.Streams, jsonMode bool, previous string) err
 // Human rendering — vocabulary's five drafted outputs, plus the choose-next case.
 // ---------------------------------------------------------------------------
 
-func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, view readsurface.View, root string) error {
+func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, view readsurface.View, repo, root string) error {
 	switch view.Kind {
 	case readsurface.BareMatter:
 		if _, err := fmt.Fprintf(streams.Out, "%-34s %s · %s\n  no plan — work it directly\n",
@@ -192,7 +193,7 @@ func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, 
 		if err := renderPendingHuman(ctx, streams, v, view.Pending); err != nil {
 			return err
 		}
-		return renderGeneratedLine(ctx, streams, v, view.Node, root)
+		return renderGeneratedLine(ctx, streams, v, view.Node, repo, root)
 
 	case readsurface.Positioned:
 		if _, err := fmt.Fprintf(streams.Out, "%-34s %s · %s\n", view.Address, view.Node.Kind, view.Node.Lifecycle); err != nil {
@@ -213,7 +214,7 @@ func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, 
 		if err := renderPendingHuman(ctx, streams, v, view.Pending); err != nil {
 			return err
 		}
-		return renderGeneratedLine(ctx, streams, v, view.Node, root)
+		return renderGeneratedLine(ctx, streams, v, view.Node, repo, root)
 
 	case readsurface.NothingUnblocked:
 		if _, err := fmt.Fprintln(streams.Out, "nothing unblocked"); err != nil {
@@ -268,7 +269,7 @@ func renderHuman(ctx context.Context, streams *iostreams.Streams, v store.View, 
 			if _, err := fmt.Fprintf(streams.Out, "%s is %s — choose what's next\n", addr, view.EndedReason); err != nil {
 				return err
 			}
-			if err := renderGeneratedLine(ctx, streams, v, view.Node, root); err != nil {
+			if err := renderGeneratedLine(ctx, streams, v, view.Node, repo, root); err != nil {
 				return err
 			}
 		}
@@ -384,8 +385,8 @@ func joinComma(items []string) string {
 // in this package and in runfrontier.go's Run-frontier payload (the
 // navigation contract's §2 convergence). matter and generatedDir are
 // omitted together, and only for a node whose Repo differs from the
-// resolved current Repo (a foreign-repo node reached through a
-// ULID-created depend edge, appearing in unmet/met/blocked[].blockedBy):
+// resolved current Repo (for example, through an existing dependency
+// or a cursor saved by an older binary):
 // a foreign Matter's locator is ambiguous in this repo, and its
 // generatedDir under this Root would be false.
 type nodeJSON struct {
@@ -416,9 +417,12 @@ func generatedDirFor(root, matterLocator string) string {
 	return filepath.Join(render.GeneratedDir(root), matterLocator)
 }
 
-// renderGeneratedLine prints the one new human line (§3.3) for a target
-// node — always same-repo, so no omission case applies here.
-func renderGeneratedLine(ctx context.Context, streams *iostreams.Streams, v store.View, n store.Node, root string) error {
+// Older cursors can point outside this Repo. Like toNodeJSON, omit local
+// navigation for those targets without hiding the cursor itself.
+func renderGeneratedLine(ctx context.Context, streams *iostreams.Streams, v store.View, n store.Node, repo, root string) error {
+	if n.Repo != repo {
+		return nil
+	}
 	matterLocator, err := ownerMatterLocator(ctx, v, n)
 	if err != nil {
 		return err

@@ -26,7 +26,7 @@ import (
 func ResolveNode(ctx context.Context, v store.View, repo, locator string) (store.Node, error) {
 	if store.IsIdentityShaped(locator) {
 		n, err := v.Node(ctx, locator)
-		if err != nil {
+		if err != nil || n.Repo != repo {
 			return store.Node{}, wiperr.New("validation.unknown-locator", fmt.Sprintf("no node %s", locator))
 		}
 		return n, nil
@@ -59,25 +59,22 @@ type FindingSubject struct {
 // only. A ULID that names no live node is tried against the Repo's backlog
 // before it is refused; every other verb keeps ResolveNode's node-only answer.
 func ResolveFindingSubject(ctx context.Context, v store.View, repo, locator string) (FindingSubject, error) {
-	if store.IsIdentityShaped(locator) {
-		if n, err := v.Node(ctx, locator); err == nil {
-			return FindingSubject{ID: n.ID}, nil
-		}
-		e, ok, err := v.BacklogEntry(ctx, repo, locator)
-		if err != nil {
-			return FindingSubject{}, err
-		}
-		if ok {
-			return FindingSubject{ID: e.ID, Backlog: true}, nil
-		}
-		return FindingSubject{}, wiperr.New("validation.unknown-locator",
-			fmt.Sprintf("no node or backlog entry %s", locator))
-	}
 	n, err := ResolveNode(ctx, v, repo, locator)
+	if err == nil {
+		return FindingSubject{ID: n.ID}, nil
+	}
+	if !store.IsIdentityShaped(locator) {
+		return FindingSubject{}, err
+	}
+	e, ok, err := v.BacklogEntry(ctx, repo, locator)
 	if err != nil {
 		return FindingSubject{}, err
 	}
-	return FindingSubject{ID: n.ID}, nil
+	if !ok {
+		return FindingSubject{}, wiperr.New("validation.unknown-locator",
+			fmt.Sprintf("no node or backlog entry %s", locator))
+	}
+	return FindingSubject{ID: e.ID, Backlog: true}, nil
 }
 
 // ResolveMatter is ResolveNode narrowed to a Matter — the shape `wip plumbing gate

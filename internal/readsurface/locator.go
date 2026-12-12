@@ -71,7 +71,7 @@ func Address(ctx context.Context, v store.View, n store.Node) (string, *StagePos
 func resolveLocator(ctx context.Context, v store.View, repo, locator string) (store.Node, error) {
 	if store.IsIdentityShaped(locator) {
 		n, err := v.Node(ctx, locator)
-		if err != nil {
+		if err != nil || n.Repo != repo {
 			return store.Node{}, wiperr.New("validation.unknown-locator", fmt.Sprintf("no node %s", locator))
 		}
 		return n, nil
