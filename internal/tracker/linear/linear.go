@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -104,6 +105,7 @@ func (a *Adapter) Deliver(ctx context.Context, entry store.OutboxEntry) (tracker
 }
 
 type createPayload struct {
+	Backlog    string `json:"backlog"`
 	Title      string `json:"title"`
 	Detail     string `json:"detail"`
 	Provenance string `json:"provenance"`
@@ -120,7 +122,14 @@ func (a *Adapter) create(ctx context.Context, entry store.OutboxEntry) (tracker.
 	} else if found {
 		return tracker.Result{Outcome: tracker.Converged, Ref: ref}, nil
 	}
-	started, err := a.selectWorkflowState(ctx, "started")
+	stateTypes := []string{"started"}
+	// Delegation exports unstarted backlog work. Ad hoc creates retain their
+	// existing started-state intent. The persisted backlog identity already
+	// distinguishes delegation without changing operation identities on retry.
+	if payload.Backlog != "" {
+		stateTypes = []string{"backlog", "unstarted"}
+	}
+	initial, err := a.selectWorkflowState(ctx, stateTypes...)
 	if err != nil {
 		return resultForError(err)
 	}
@@ -133,7 +142,7 @@ func (a *Adapter) create(ctx context.Context, entry store.OutboxEntry) (tracker.
 		description += "Source: " + payload.Provenance
 	}
 	input := map[string]any{
-		"id": clientID, "teamId": a.target, "stateId": started.ID,
+		"id": clientID, "teamId": a.target, "stateId": initial.ID,
 		"title": payload.Title, "description": description,
 	}
 	if a.project != "" {
@@ -303,7 +312,7 @@ func workflowType(disposition store.TrackerDisposition) (string, error) {
 	}
 }
 
-func (a *Adapter) selectWorkflowState(ctx context.Context, stateType string) (workflowState, error) {
+func (a *Adapter) selectWorkflowState(ctx context.Context, stateTypes ...string) (workflowState, error) {
 	var candidates []workflowState
 	cursor := ""
 	for {
@@ -332,7 +341,7 @@ func (a *Adapter) selectWorkflowState(ctx context.Context, stateType string) (wo
 			return workflowState{}, permanentError("target team was not found")
 		}
 		for _, state := range data.Team.States.Nodes {
-			if state.Type == stateType && state.ArchivedAt == "" && validUUID(state.ID) {
+			if slices.Contains(stateTypes, state.Type) && state.ArchivedAt == "" && validUUID(state.ID) {
 				candidates = append(candidates, state)
 			}
 		}
@@ -343,9 +352,12 @@ func (a *Adapter) selectWorkflowState(ctx context.Context, stateType string) (wo
 		cursor = page.EndCursor
 	}
 	if len(candidates) == 0 {
-		return workflowState{}, permanentError(fmt.Sprintf("target team has no live %s workflow state", stateType))
+		return workflowState{}, permanentError(fmt.Sprintf("target team has no live %s workflow state", strings.Join(stateTypes, " or ")))
 	}
 	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].Type != candidates[j].Type {
+			return slices.Index(stateTypes, candidates[i].Type) < slices.Index(stateTypes, candidates[j].Type)
+		}
 		if candidates[i].Position != candidates[j].Position {
 			return candidates[i].Position < candidates[j].Position
 		}
