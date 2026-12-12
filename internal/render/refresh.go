@@ -85,16 +85,15 @@ func Render(ctx context.Context, s *store.Store, cur Current, actor store.Actor,
 	if err := precondition(ctx, cur); err != nil {
 		return Result{}, err
 	}
-	if err := EnsureLayout(cur.Root, cur.Clone.GitCommonDir); err != nil {
-		return Result{}, err
-	}
-
 	node, err := writesurface.ResolveNode(ctx, s.View, cur.Repo.ID, locator)
 	if err != nil {
 		return Result{}, err
 	}
 	matter, err := s.Node(ctx, node.Matter)
 	if err != nil {
+		return Result{}, err
+	}
+	if err := EnsureLayout(cur.Root, cur.Clone.GitCommonDir); err != nil {
 		return Result{}, err
 	}
 

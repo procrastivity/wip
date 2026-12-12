@@ -568,7 +568,7 @@ func TestNav_HumanBareMatter_GeneratedLineIsLastAfterPendingGates(t *testing.T) 
 	// "no plan — work it directly".
 	view := readsurface.View{Kind: readsurface.BareMatter, Node: node, Address: node.Locator}
 	streams, buf := newStreams()
-	if err := renderHuman(ctx, streams, f.View, view, testRoot); err != nil {
+	if err := renderHuman(ctx, streams, f.View, view, f.Repo, testRoot); err != nil {
 		t.Fatal(err)
 	}
 	want := "bare-gate                          matter · planned\n  no plan — work it directly\n" +
@@ -582,7 +582,7 @@ func TestNav_HumanBareMatter_GeneratedLineIsLastAfterPendingGates(t *testing.T) 
 	viewWithGate := view
 	viewWithGate.Pending = []store.GateRequirement{{Gate: "reviewed-local", Scale: store.ScaleMatter, Relationship: store.GateOwn, Subject: node}}
 	streams2, buf2 := newStreams()
-	if err := renderHuman(ctx, streams2, f.View, viewWithGate, testRoot); err != nil {
+	if err := renderHuman(ctx, streams2, f.View, viewWithGate, f.Repo, testRoot); err != nil {
 		t.Fatal(err)
 	}
 	wantWithGate := "bare-gate                          matter · planned\n  no plan — work it directly\n" +
@@ -601,7 +601,7 @@ func TestNav_HumanPositioned_GeneratedLineIsLastAfterBlockedByAndPendingGates(t 
 
 	view := readsurface.View{Kind: readsurface.Positioned, Node: node, Address: "positioned-widget · step-01"}
 	streams, buf := newStreams()
-	if err := renderHuman(ctx, streams, f.View, view, testRoot); err != nil {
+	if err := renderHuman(ctx, streams, f.View, view, f.Repo, testRoot); err != nil {
 		t.Fatal(err)
 	}
 	want := "positioned-widget · step-01        step · planned\n  blocked-by: none\n" +
@@ -620,7 +620,7 @@ func TestNav_HumanChooseNext_GeneratedLinePlacementBySubReason(t *testing.T) {
 
 	sealedView := readsurface.View{Kind: readsurface.ChooseNext, Node: node, EndedReason: "sealed"}
 	streams, buf := newStreams()
-	if err := renderHuman(ctx, streams, f.View, sealedView, testRoot); err != nil {
+	if err := renderHuman(ctx, streams, f.View, sealedView, f.Repo, testRoot); err != nil {
 		t.Fatal(err)
 	}
 	wantPrefix := "sealed-target is sealed — choose what's next\n" +
@@ -631,7 +631,7 @@ func TestNav_HumanChooseNext_GeneratedLinePlacementBySubReason(t *testing.T) {
 
 	removedView := readsurface.View{Kind: readsurface.ChooseNext, Node: store.Node{}, EndedReason: "removed"}
 	streams2, buf2 := newStreams()
-	if err := renderHuman(ctx, streams2, f.View, removedView, testRoot); err != nil {
+	if err := renderHuman(ctx, streams2, f.View, removedView, f.Repo, testRoot); err != nil {
 		t.Fatal(err)
 	}
 	if got := buf2.String(); containsSubstring(got, "generated:") {
@@ -644,7 +644,7 @@ func TestNav_HumanListShapes_ByteUnchanged(t *testing.T) {
 	a := f.matter("cand-a", "Candidate A")
 	view := readsurface.View{Kind: readsurface.NoCursor, Candidates: []store.Node{f.mustNode(a)}}
 	streams, buf := newStreams()
-	if err := renderHuman(ctx, streams, f.View, view, testRoot); err != nil {
+	if err := renderHuman(ctx, streams, f.View, view, f.Repo, testRoot); err != nil {
 		t.Fatal(err)
 	}
 	want := "no cursor set for this clone — 1 unblocked:\n  cand-a                 matter · planned\npick one: wip next --set <locator>\n"
