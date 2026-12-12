@@ -183,10 +183,19 @@ func TestFlushContinuesAcrossEntriesAndRetriesCreationIdempotently(t *testing.T)
 	if len(report.Entries) != 2 || len(seam.calls) != 2 {
 		t.Fatalf("report/calls = %d/%d, want 2/2", len(report.Entries), len(seam.calls))
 	}
+	for _, result := range report.Entries {
+		wantRef := ""
+		if result.ID == succeeded.ID {
+			wantRef = "GH-2"
+		}
+		if result.Reference != wantRef {
+			t.Fatalf("creation report = %+v, want reference %q", result, wantRef)
+		}
+	}
 	if got := f.entry(failed.ID); got.State != "queued" || got.Attempts != 1 || got.Reason != "temporary outage" {
 		t.Fatalf("retryable failure = %+v", got)
 	}
-	if got := f.entry(succeeded.ID); got.State != "flushed" || got.Attempts != 1 {
+	if got := f.entry(succeeded.ID); got.State != "flushed" || got.Attempts != 1 || got.Ref != "GH-2" {
 		t.Fatalf("independent success = %+v", got)
 	}
 

@@ -52,6 +52,8 @@ func linearDelegationReadback(t *testing.T, format string) {
 	var operations []string
 	lookups := 0
 	mutations := 0
+	updates := 0
+	var providerIssue map[string]any
 	client := &http.Client{Transport: linearCLIRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method != http.MethodPost || request.URL.String() != "https://api.linear.test/graphql" {
 			t.Fatalf("Linear request = %s %s", request.Method, request.URL.String())
@@ -74,11 +76,8 @@ func linearDelegationReadback(t *testing.T, format string) {
 		case "FindIssueByClientID":
 			lookups++
 			nodes := []any{}
-			if lookups == 2 {
-				nodes = append(nodes, map[string]any{
-					"id": body.Variables["id"], "identifier": "BDS-240",
-					"team": map[string]any{"id": linearCLITeam},
-				})
+			if providerIssue != nil && body.Variables["id"] == providerIssue["id"] {
+				nodes = append(nodes, providerIssue)
 			}
 			response["data"] = map[string]any{"issues": map[string]any{"nodes": nodes}}
 		case "WorkflowStates":
@@ -95,18 +94,28 @@ func linearDelegationReadback(t *testing.T, format string) {
 			if !ok || input["teamId"] != linearCLITeam || input["stateId"] != linearCLIBacklogState || input["title"] != "Reconcile CLI create" || input["projectId"] != linearCLIProject {
 				t.Fatalf("CreateIssue variables = %#v", body.Variables)
 			}
+			providerIssue = map[string]any{
+				"id": input["id"], "identifier": "BDS-240", "title": input["title"], "description": input["description"],
+				"team": map[string]any{"id": linearCLITeam}, "updatedAt": "2026-12-12T07:00:00Z",
+				"state": map[string]any{"id": input["stateId"], "name": "Backlog", "type": "backlog"},
+			}
 			// Model an ambiguous server response after Linear accepted the write.
 			// The adapter must find the issue on its post-failure read.
 			status = http.StatusServiceUnavailable
-		case "ReadIssueContent":
+		case "ReadIssueContent", "ReadIssue":
 			if mutations != 1 || body.Variables["ref"] != "BDS-240" {
 				t.Fatalf("readback before creation or with wrong reference: %#v", body.Variables)
 			}
-			response["data"] = map[string]any{"issue": map[string]any{
-				"identifier": "BDS-240", "title": "Reconcile CLI create", "description": "Source: intake",
-				"team":  map[string]any{"id": linearCLITeam},
-				"state": map[string]any{"id": linearCLIStartedState, "name": "In Progress", "type": "started"},
-			}}
+			response["data"] = map[string]any{"issue": providerIssue}
+		case "UpdateIssueState":
+			updates++
+			input, ok := body.Variables["input"].(map[string]any)
+			if !ok || input["stateId"] != linearCLIStartedState || body.Variables["ref"] != "BDS-240" {
+				t.Fatalf("UpdateIssueState variables = %#v", body.Variables)
+			}
+			providerIssue["state"] = map[string]any{"id": linearCLIStartedState, "name": "In Progress", "type": "started"}
+			providerIssue["updatedAt"] = "2026-12-12T08:00:00Z"
+			response["data"] = map[string]any{"issueUpdate": map[string]any{"success": true, "issue": providerIssue}}
 		default:
 			t.Fatalf("unexpected Linear operation %q", body.OperationName)
 		}
@@ -234,12 +243,33 @@ func linearDelegationReadback(t *testing.T, format string) {
 			t.Fatalf("delegation invented Matter bindings: %+v (err %v)", refs, err)
 		}
 		read := mustRunStartTransition(t, providers, "plumbing", "tracker", "read", entry.Ref, "--json")
-		if !strings.Contains(read.stdout, `"title":"Reconcile CLI create"`) {
+		if !strings.Contains(read.stdout, `"title":"Reconcile CLI create"`) || !strings.Contains(read.stdout, `"class":"backlog"`) || !strings.Contains(read.stdout, `"display":"Backlog"`) {
 			t.Fatalf("tracker read = %q", read.stdout)
 		}
 		second := mustJSON[tracker.Report](t, mustRunStartTransition(t, providers, "plumbing", "outbox", "flush", "--json").stdout)
-		if len(second.Entries) != 0 || mutations != 1 {
+		if len(second.Entries) != 0 || mutations != 1 || updates != 0 {
 			t.Fatalf("repeat flush duplicated creation: %+v, mutations %d", second, mutations)
 		}
+	}
+	// Only an explicit Matter binding and start may advance delegated work.
+	matter := mustJSON[nodePayload](t, mustRunStartTransition(t, providers,
+		"plumbing", "matter", "create", "--title", "Begin delegated work", "--locator", "begin-delegated", "--json").stdout)
+	mustRunStartTransition(t, providers, "plumbing", "bind", matter.Locator, entry.Ref, "--json")
+	if entries := startTransitionOutbox(t, providers); len(entries) != 1 || updates != 0 {
+		t.Fatalf("binding started work or added delivery: %+v, updates %d", entries, updates)
+	}
+	mustRunStartTransition(t, providers, "plumbing", "start", matter.Locator, "--json")
+	entries := startTransitionOutbox(t, providers)
+	if len(entries) != 2 || entries[1].Kind != "state" || entries[1].State != "queued" {
+		t.Fatalf("Matter start outbox = %+v", entries)
+	}
+	mustRunStartTransition(t, providers, "plumbing", "outbox", "approve", entries[1].ID, "--json")
+	started := mustJSON[tracker.Report](t, mustRunStartTransition(t, providers, "plumbing", "outbox", "flush", "--json").stdout)
+	if len(started.Entries) != 1 || started.Entries[0].State != "flushed" || updates != 1 || mutations != 1 {
+		t.Fatalf("start delivery = %+v, updates %d, creates %d", started, updates, mutations)
+	}
+	read := mustRunStartTransition(t, providers, "plumbing", "tracker", "read", entry.Ref, "--json")
+	if !strings.Contains(read.stdout, `"class":"active"`) || !strings.Contains(read.stdout, `"display":"In Progress"`) {
+		t.Fatalf("started tracker read = %q", read.stdout)
 	}
 }
