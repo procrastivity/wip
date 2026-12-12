@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -215,6 +216,107 @@ func TestNodeCompletionAgreesWithLocallyCompleteAndSealedAndOverlay(t *testing.T
 	}
 	if !overlay.LocallyComplete || !overlay.Sealed || len(overlay.Pending) != 0 {
 		t.Fatalf("prospective enclosing close = %+v, want sealed", overlay)
+	}
+}
+
+func TestCanceledMatterStopsImposingInheritedGates(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		t.Run(map[bool]string{false: "direct", true: "through-stage"}[nested], func(t *testing.T) {
+			h := newHarness(t)
+			h.declareGate("reviewed-local", ScaleMatter)
+			h.declareGate("verified", ScaleMatter)
+			h.declareGate("step-check", ScaleStep)
+			h.declareGate("stage-check", ScaleStage)
+			matter := h.matter("cancellation", "Canceled parent")
+			parent := matter
+			if nested {
+				parent = h.stage(matter, "stage", "Independent stage gate")
+				h.start(parent)
+			}
+			h.start(matter)
+			checked := h.step(parent, "checked", "Own gate closed")
+			unchecked := h.step(parent, "unchecked", "Own gate open")
+			for _, step := range []string{checked, unchecked} {
+				h.start(step)
+				h.finish(step)
+			}
+			h.closeGate(checked, "step-check", ScaleStep)
+
+			check := func(on *harness, canceled, stageClosed bool) {
+				t.Helper()
+				for _, step := range []string{checked, unchecked} {
+					node, err := on.Node(on.ctx, step)
+					if err != nil {
+						t.Fatal(err)
+					}
+					completion, err := on.NodeCompletion(on.ctx, node)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var want []string
+					if step == unchecked {
+						want = append(want, "step-check")
+					}
+					if nested && !stageClosed {
+						want = append(want, "stage-check")
+					}
+					if !canceled {
+						want = append(want, "reviewed-local", "verified")
+					}
+					var got []string
+					for _, requirement := range completion.Pending {
+						got = append(got, requirement.Gate)
+					}
+					if strings.Join(got, ",") != strings.Join(want, ",") ||
+						completion.LocallyComplete != (step == checked) || completion.Sealed != (len(want) == 0) {
+						t.Fatalf("canceled=%v stageClosed=%v step=%s: completion=%+v, want pending=%v", canceled, stageClosed, node.Locator, completion, want)
+					}
+					if node.Lifecycle != Done {
+						t.Fatalf("completed Step lifecycle = %s, want Done", node.Lifecycle)
+					}
+				}
+			}
+			check(h, false, false)
+			h.cancel(matter)
+			check(h, true, false)
+			if nested {
+				h.finish(parent)
+				h.closeGate(parent, "stage-check", ScaleStage)
+			}
+			check(h, true, true)
+			before, err := h.Events(h.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Rebuild(h.ctx); err != nil {
+				t.Fatal(err)
+			}
+			h, err = h.reopen(register, latestVersion(register))
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(h, true, true)
+			after, err := h.Events(h.ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(before, after) {
+				t.Fatal("completion reads and rebuild/reopen changed event history")
+			}
+			matterNode, err := h.Node(h.ctx, matter)
+			if err != nil {
+				t.Fatal(err)
+			}
+			completion, err := h.NodeCompletion(h.ctx, matterNode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if matterNode.Lifecycle != Canceled || completion.LocallyComplete || completion.Sealed ||
+				len(completion.Requirements) != 2 || completion.Requirements[0].State != GateRequirementOpen ||
+				completion.Requirements[1].State != GateRequirementOpen {
+				t.Fatalf("canceled Matter lost its lifecycle or own open requirements: node=%+v completion=%+v", matterNode, completion)
+			}
+		})
 	}
 }
 
