@@ -74,6 +74,8 @@ type closedGateMetadata struct {
 
 // EffectiveGateRequirements returns the target's own requirements followed by
 // each ancestor's requirements, with declarations sorted by GateDeclarations.
+// A canceled Matter keeps its own requirements but no longer imposes them on
+// descendants. Cancellation does not supply gate-close evidence.
 func (v View) EffectiveGateRequirements(ctx context.Context, target Node) ([]GateRequirement, error) {
 	declarations, err := v.GateDeclarations(ctx, target.Repo)
 	if err != nil {
@@ -88,6 +90,9 @@ func (v View) EffectiveGateRequirements(ctx context.Context, target Node) ([]Gat
 		}
 		for _, declaration := range declarations {
 			if declaration.Scale != current.Kind {
+				continue
+			}
+			if current.Kind == ScaleMatter && current.Lifecycle == Canceled && current.ID != target.ID {
 				continue
 			}
 			requirement := GateRequirement{
