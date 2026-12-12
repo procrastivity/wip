@@ -1287,6 +1287,7 @@ type BacklogEntry struct {
 	OriginNode    string
 	Matter        string
 	Outbox        string
+	Reference     string // returned by the delegated creation, not a Matter binding
 }
 
 // Backlog lists a Repo's entries.
@@ -1297,7 +1298,8 @@ func (v View) Backlog(ctx context.Context, repo string) ([]BacklogEntry, error) 
 	}
 	rows, err := v.q.QueryContext(ctx,
 		`SELECT id, repo, provenance, state, title, detail, `+declineReason+`,
-		        COALESCE(origin_node, ''), COALESCE(matter, ''), COALESCE(outbox, '')
+		        COALESCE(origin_node, ''), COALESCE(matter, ''), COALESCE(outbox, ''),
+		        COALESCE((SELECT ref FROM outbox_entries WHERE id=backlog_entries.outbox AND repo=backlog_entries.repo), '')
 		 FROM   backlog_entries WHERE repo = ? ORDER BY id`, repo)
 	if err != nil {
 		return nil, fmt.Errorf("store: read the backlog of %s: %w", repo, err)
@@ -1308,7 +1310,7 @@ func (v View) Backlog(ctx context.Context, repo string) ([]BacklogEntry, error) 
 	for rows.Next() {
 		var e BacklogEntry
 		if err := rows.Scan(&e.ID, &e.Repo, &e.Provenance, &e.State, &e.Title,
-			&e.Detail, &e.DeclineReason, &e.OriginNode, &e.Matter, &e.Outbox); err != nil {
+			&e.Detail, &e.DeclineReason, &e.OriginNode, &e.Matter, &e.Outbox, &e.Reference); err != nil {
 			return nil, fmt.Errorf("store: read the backlog of %s: %w", repo, err)
 		}
 		out = append(out, e)
@@ -1330,10 +1332,11 @@ func (v View) BacklogEntry(ctx context.Context, repo, id string) (BacklogEntry, 
 	var e BacklogEntry
 	err := v.q.QueryRowContext(ctx,
 		`SELECT id, repo, provenance, state, title, detail, `+declineReason+`,
-		        COALESCE(origin_node, ''), COALESCE(matter, ''), COALESCE(outbox, '')
+		        COALESCE(origin_node, ''), COALESCE(matter, ''), COALESCE(outbox, ''),
+		        COALESCE((SELECT ref FROM outbox_entries WHERE id=backlog_entries.outbox AND repo=backlog_entries.repo), '')
 		 FROM   backlog_entries WHERE repo = ? AND id = ?`, repo, id).
 		Scan(&e.ID, &e.Repo, &e.Provenance, &e.State, &e.Title,
-			&e.Detail, &e.DeclineReason, &e.OriginNode, &e.Matter, &e.Outbox)
+			&e.Detail, &e.DeclineReason, &e.OriginNode, &e.Matter, &e.Outbox, &e.Reference)
 	if err == sql.ErrNoRows {
 		return BacklogEntry{}, false, nil
 	}
@@ -1353,7 +1356,7 @@ func (v View) ActiveBacklog(ctx context.Context, repo string) ([]BacklogEntry, e
 	}
 	rows, err := v.q.QueryContext(ctx,
 		`SELECT b.id,b.repo,b.provenance,b.state,b.title,b.detail,`+declineReason+`,
-		        COALESCE(b.origin_node,''),COALESCE(b.matter,''),COALESCE(b.outbox,'')
+		        COALESCE(b.origin_node,''),COALESCE(b.matter,''),COALESCE(b.outbox,''),COALESCE(o.ref,'')
 		 FROM backlog_entries b
 		 LEFT JOIN outbox_entries o ON o.id=b.outbox
 		 WHERE b.repo=? AND (b.state='entered' OR (b.state='delegated' AND o.state<>'flushed'))
@@ -1367,7 +1370,7 @@ func (v View) ActiveBacklog(ctx context.Context, repo string) ([]BacklogEntry, e
 	for rows.Next() {
 		var e BacklogEntry
 		if err := rows.Scan(&e.ID, &e.Repo, &e.Provenance, &e.State, &e.Title,
-			&e.Detail, &e.DeclineReason, &e.OriginNode, &e.Matter, &e.Outbox); err != nil {
+			&e.Detail, &e.DeclineReason, &e.OriginNode, &e.Matter, &e.Outbox, &e.Reference); err != nil {
 			return nil, fmt.Errorf("store: read the active backlog of %s: %w", repo, err)
 		}
 		out = append(out, e)

@@ -44,9 +44,10 @@ type Seam interface {
 
 // EntryResult reports the durable disposition produced for one entry.
 type EntryResult struct {
-	ID     string `json:"id"`
-	State  string `json:"state"`
-	Reason string `json:"reason,omitempty"`
+	ID        string `json:"id"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+	Reference string `json:"reference,omitempty"`
 }
 
 // Report describes one flush without replacing the durable outbox read.
@@ -133,7 +134,11 @@ func Flush(ctx context.Context, s *store.Store, actor store.Actor, repo string, 
 		if err != nil {
 			return report, err
 		}
-		report.Entries = append(report.Entries, EntryResult{ID: entry.ID, State: state, Reason: reason})
+		reference := ""
+		if entry.Kind == "create" && (state == "flushed" || state == "converged") {
+			reference = result.Ref
+		}
+		report.Entries = append(report.Entries, EntryResult{ID: entry.ID, State: state, Reason: reason, Reference: reference})
 	}
 	return report, nil
 }

@@ -29,6 +29,13 @@ func (fn linearCLIRoundTripFunc) RoundTrip(request *http.Request) (*http.Respons
 }
 
 func TestLinearCreateConvergesThroughCLIAndPersistsBindingAndConfig(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) { linearDelegationReadback(t, format) })
+	}
+}
+
+func linearDelegationReadback(t *testing.T, format string) {
+	t.Helper()
 	dir := newGitRepo(t, "linear-tracker")
 	previousDir, err := os.Getwd()
 	if err != nil {
@@ -89,6 +96,15 @@ func TestLinearCreateConvergesThroughCLIAndPersistsBindingAndConfig(t *testing.T
 			// Model an ambiguous server response after Linear accepted the write.
 			// The adapter must find the issue on its post-failure read.
 			status = http.StatusServiceUnavailable
+		case "ReadIssueContent":
+			if mutations != 1 || body.Variables["ref"] != "BDS-240" {
+				t.Fatalf("readback before creation or with wrong reference: %#v", body.Variables)
+			}
+			response["data"] = map[string]any{"issue": map[string]any{
+				"identifier": "BDS-240", "title": "Reconcile CLI create", "description": "Source: intake",
+				"team":  map[string]any{"id": linearCLITeam},
+				"state": map[string]any{"id": linearCLIStartedState, "name": "In Progress", "type": "started"},
+			}}
 		default:
 			t.Fatalf("unexpected Linear operation %q", body.OperationName)
 		}
@@ -133,9 +149,18 @@ func TestLinearCreateConvergesThroughCLIAndPersistsBindingAndConfig(t *testing.T
 	if result := runWithProviders(t, providers, "plumbing", "outbox", "approve", delegated.Outbox); result.exitCode != 0 {
 		t.Fatalf("approve: exit=%d stdout=%q stderr=%q", result.exitCode, result.stdout, result.stderr)
 	}
-	flushed := mustJSON[tracker.Report](t, runWithProviders(t, providers, "plumbing", "outbox", "flush", "--json").stdout)
-	if len(flushed.Entries) != 1 || flushed.Entries[0].ID != delegated.Outbox || flushed.Entries[0].State != "converged" {
-		t.Fatalf("flush report = %+v", flushed)
+	flushArgs := []string{"plumbing", "outbox", "flush"}
+	if format == "json" {
+		flushArgs = append(flushArgs, "--json")
+	}
+	flushResult := mustRunStartTransition(t, providers, flushArgs...)
+	if format == "json" {
+		flushed := mustJSON[tracker.Report](t, flushResult.stdout)
+		if len(flushed.Entries) != 1 || flushed.Entries[0].ID != delegated.Outbox || flushed.Entries[0].State != "converged" || flushed.Entries[0].Reference != "BDS-240" {
+			t.Fatalf("flush report = %+v", flushed)
+		}
+	} else if !strings.Contains(flushResult.stdout, "created BDS-240 for outbox "+delegated.Outbox) {
+		t.Fatalf("flush text = %q", flushResult.stdout)
 	}
 
 	wantOperations := []string{"FindIssueByClientID", "WorkflowStates", "CreateIssue", "FindIssueByClientID"}
@@ -170,7 +195,7 @@ func TestLinearCreateConvergesThroughCLIAndPersistsBindingAndConfig(t *testing.T
 		t.Fatalf("stored project = %q (err %v)", project, err)
 	}
 	entry, err := s.OutboxEntry(context.Background(), repos[0].ID, delegated.Outbox)
-	if err != nil || entry.State != "flushed" || entry.Attempts != 1 || entry.Reason != "" {
+	if err != nil || entry.State != "flushed" || entry.Attempts != 1 || entry.Reason != "" || entry.Ref != "BDS-240" {
 		t.Fatalf("durable create entry = %+v (err %v)", entry, err)
 	}
 	events, err := s.EventsOfSubject(context.Background(), delegated.Outbox)
@@ -184,5 +209,35 @@ func TestLinearCreateConvergesThroughCLIAndPersistsBindingAndConfig(t *testing.T
 	active, err := s.ActiveBacklog(context.Background(), repos[0].ID)
 	if err != nil || len(active) != 0 {
 		t.Fatalf("active backlog after binding = %+v (err %v)", active, err)
+	}
+	for _, replay := range []bool{false, true} {
+		if replay {
+			if err := s.Rebuild(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, args := range [][]string{
+			{"plumbing", "outbox", "list"},
+			{"plumbing", "outbox", "list", "--json"},
+			{"plumbing", "backlog", "show", added.ID},
+			{"plumbing", "backlog", "show", added.ID, "--json"},
+		} {
+			result := mustRunStartTransition(t, providers, args...)
+			if !strings.Contains(result.stdout, "BDS-240") {
+				t.Fatalf("%v lost reference (replay %v): %q", args, replay, result.stdout)
+			}
+		}
+		refs, err := s.RepoTrackerReferences(context.Background(), repos[0].ID)
+		if err != nil || len(refs) != 0 {
+			t.Fatalf("delegation invented Matter bindings: %+v (err %v)", refs, err)
+		}
+		read := mustRunStartTransition(t, providers, "plumbing", "tracker", "read", entry.Ref, "--json")
+		if !strings.Contains(read.stdout, `"title":"Reconcile CLI create"`) {
+			t.Fatalf("tracker read = %q", read.stdout)
+		}
+		second := mustJSON[tracker.Report](t, mustRunStartTransition(t, providers, "plumbing", "outbox", "flush", "--json").stdout)
+		if len(second.Entries) != 0 || mutations != 1 {
+			t.Fatalf("repeat flush duplicated creation: %+v, mutations %d", second, mutations)
+		}
 	}
 }

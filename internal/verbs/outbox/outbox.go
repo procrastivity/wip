@@ -503,6 +503,13 @@ func flushCommand(streams *iostreams.Streams, providers *tracker.Registry) *cobr
 			_, err = fmt.Fprintln(streams.Out, string(b))
 			return err
 		}
+		for _, entry := range report.Entries {
+			if entry.Reference != "" {
+				if _, err := fmt.Fprintf(streams.Out, "created %s for outbox %s\n", entry.Reference, entry.ID); err != nil {
+					return err
+				}
+			}
+		}
 		_, err = fmt.Fprintf(streams.Out, "flushed %d outbox result(s)\n", len(report.Entries))
 		return err
 	}

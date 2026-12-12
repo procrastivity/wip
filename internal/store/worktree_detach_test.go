@@ -127,7 +127,7 @@ func TestV19AddsANullDetachColumn(t *testing.T) {
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
 	h.mustDetached("at v18", feature, false)
 
-	h, err := h.reopen(register, latestVersion(register))
+	h, err := h.reopen(register, 19)
 	if err != nil {
 		t.Fatal(err)
 	}

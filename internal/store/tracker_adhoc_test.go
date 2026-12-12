@@ -371,6 +371,10 @@ func TestAnAdhocCreateTouchesNoBacklogRow(t *testing.T) {
 	// Confirming the ad-hoc creation flushes its own entry and leaves every
 	// backlog row exactly where it was.
 	h.commit(Draft{Type: TypeTrackerItemCreated, Subject: adhoc, Payload: TrackerItemCreated{Ref: "GH-501"}})
+	created, err := h.OutboxEntry(h.ctx, h.Repo, adhoc)
+	if err != nil || created.Ref != "GH-501" {
+		t.Fatalf("ad-hoc creation reference = %+v (err %v)", created, err)
+	}
 	h.wantRowCount("the flushed ad-hoc entry", "outbox_entries",
 		"id=? AND state='flushed' AND attempts=1", []any{adhoc}, 1)
 	wantSameRows(t, "the backlog through an ad-hoc confirmation", backlogBefore, h.rowsOf("backlog_entries", ""))
