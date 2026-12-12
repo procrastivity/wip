@@ -86,6 +86,7 @@ func Command(streams *iostreams.Streams, providers *tracker.Registry) *cobra.Com
 	cmd.AddCommand(outboxverb.Command(streams, providers))
 	cmd.AddCommand(lifecycleverb.PauseCommand(streams))
 	cmd.AddCommand(bindverb.RebindCommand(streams))
+	cmd.AddCommand(transferverb.RecoveryCommand(streams))
 	cmd.AddCommand(refreshverb.Command(streams))
 	cmd.AddCommand(lifecycleverb.ResumeCommand(streams))
 	cmd.AddCommand(roleverb.Command(streams))
