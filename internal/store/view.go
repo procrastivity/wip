@@ -1506,16 +1506,24 @@ func (v View) OutboxEntryByBirth(ctx context.Context, repo, eventID string) (Out
 	}
 }
 
-// TrackerPushRecord is the last successful monotonic state write for one
-// provider-neutral reference.
+// TrackerPushRecord carries the latest lease and candidate disposition.
+// LastPushed is empty until a provider write succeeds, even if the tracker
+// has already been observed at a terminal state.
 type TrackerPushRecord struct {
 	Ref         string
 	Disposition TrackerDisposition
 	Lease       string
 	Outbox      string
+	Observed    bool
+	LastPushed  TrackerDisposition
 }
 
-// TrackerPushRecord returns the last successful state write for ref.
+// Regresses reports whether a candidate would undo a terminal write.
+func (r TrackerPushRecord) Regresses(candidate TrackerDisposition) bool {
+	return r.LastPushed != "" && r.LastPushed != TrackerActive && r.LastPushed != candidate
+}
+
+// TrackerPushRecord returns the last successful delivery or observation for ref.
 func (v View) TrackerPushRecord(ctx context.Context, ref string) (TrackerPushRecord, error) {
 	r, found, err := v.FindTrackerPushRecord(ctx, ref)
 	if err != nil {
@@ -1527,22 +1535,41 @@ func (v View) TrackerPushRecord(ctx context.Context, ref string) (TrackerPushRec
 	return r, nil
 }
 
-// FindTrackerPushRecord reads the last push record without making absence an
-// error. A reference with no successful state write is the normal first-push
-// case for the flush coordinator.
+// FindTrackerPushRecord reads the last concurrency record without making absence
+// an error. A reference with no successful delivery or observation is the normal
+// first-push case for the flush coordinator.
 func (v View) FindTrackerPushRecord(ctx context.Context, ref string) (TrackerPushRecord, bool, error) {
 	if v.schemaVersion < 5 {
 		return TrackerPushRecord{}, false, fmt.Errorf("store: tracker push records require schema v5")
 	}
 	var r TrackerPushRecord
+	var pushed []byte
+	// Bound the lookup to the projected prefix: during a rebuild the log
+	// already contains future pushes. Use the approved entry's validated ref
+	// and the same JSON decoder as the fold, including for older payloads.
 	err := v.q.QueryRowContext(ctx,
-		`SELECT ref,disposition,lease,outbox FROM tracker_push_records WHERE ref=?`, ref).
-		Scan(&r.Ref, &r.Disposition, &r.Lease, &r.Outbox)
+		`SELECT p.ref,p.disposition,p.lease,p.outbox,e.type='tracker.state-observed',
+		 CASE WHEN e.type='tracker.state-observed' THEN (
+		   SELECT w.payload FROM events w JOIN outbox_entries o ON o.id=w.subject
+		   WHERE w.type='tracker.state-pushed' AND w.id BETWEEN p.birth_event AND p.last_event
+		     AND o.ref=p.ref ORDER BY w.id DESC LIMIT 1
+		 ) END
+		 FROM tracker_push_records p JOIN events e ON e.id=p.last_event WHERE p.ref=?`, ref).
+		Scan(&r.Ref, &r.Disposition, &r.Lease, &r.Outbox, &r.Observed, &pushed)
 	if err == sql.ErrNoRows {
 		return TrackerPushRecord{}, false, nil
 	}
 	if err != nil {
 		return TrackerPushRecord{}, false, fmt.Errorf("store: read tracker push record for %s: %w", ref, err)
+	}
+	if !r.Observed {
+		r.LastPushed = r.Disposition
+	} else if pushed != nil {
+		var p TrackerStatePushed
+		if err := json.Unmarshal(pushed, &p); err != nil {
+			return TrackerPushRecord{}, false, fmt.Errorf("store: read last push for %s: %w", ref, err)
+		}
+		r.LastPushed = p.Disposition
 	}
 	return r, true, nil
 }
@@ -1581,6 +1608,40 @@ func (v View) ArchivedMatters(ctx context.Context, repo string) ([]Node, error) 
 // id is the order (D44, D51).
 func (v View) Events(ctx context.Context) ([]Event, error) {
 	return v.eventList(ctx, `SELECT `+eventColumns+` FROM events ORDER BY id`)
+}
+
+// LegacyRepoMismatch identifies a preserved disagreement, not its origin:
+// old commits and raw inserts can have identical event envelopes.
+type LegacyRepoMismatch struct {
+	EventID, Type, EventRepo, SubjectRepo string
+}
+
+// LegacyRepoMismatches reports the entire local prefix, including removed
+// subjects. The clone's projected Repo is the one assigned by its payload.
+func (v View) LegacyRepoMismatches(ctx context.Context) ([]LegacyRepoMismatch, error) {
+	cutoff, err := repoValidationCutoff(ctx, v.q)
+	if err != nil || cutoff == "" {
+		return nil, err
+	}
+	rows, err := v.q.QueryContext(ctx, `SELECT e.id,e.type,e.repo,n.repo
+		FROM events e JOIN nodes n ON n.id=e.subject
+		WHERE e.type='gate.closed' AND e.id<=? AND e.repo<>n.repo
+		UNION ALL SELECT e.id,e.type,e.repo,c.repo
+		FROM events e JOIN clones c ON c.id=e.subject
+		WHERE e.type='clone.attached' AND e.id<=? AND e.repo<>c.repo ORDER BY 1`, cutoff, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var result []LegacyRepoMismatch
+	for rows.Next() {
+		var m LegacyRepoMismatch
+		if err := rows.Scan(&m.EventID, &m.Type, &m.EventRepo, &m.SubjectRepo); err != nil {
+			return nil, err
+		}
+		result = append(result, m)
+	}
+	return result, rows.Err()
 }
 
 // LastEventAt returns the occurred_at of the latest event about one subject

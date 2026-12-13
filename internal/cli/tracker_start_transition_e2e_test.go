@@ -177,8 +177,8 @@ func TestMatterStartTransitionConvergesWhenForgeIsAhead(t *testing.T) {
 	if observed.Ref != ref || observed.Disposition != store.TrackerActive || observed.Lease != "lease-observed-ahead" {
 		t.Fatalf("tracker.state-observed payload = %+v", observed)
 	}
-	if record, found, err := s.FindTrackerPushRecord(context.Background(), ref); err != nil || found {
-		t.Fatalf("forge convergence push record = %+v, found=%t, err=%v", record, found, err)
+	if record, err := s.TrackerPushRecord(context.Background(), ref); err != nil || !record.Observed || record.Lease != "lease-observed-ahead" || record.Outbox != entry.ID {
+		t.Fatalf("forge convergence record = %+v, err=%v", record, err)
 	}
 }
 

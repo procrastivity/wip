@@ -963,11 +963,8 @@ func TestAGateClosesAtTheScaleOfItsSubject(t *testing.T) {
 //
 // Declarations key at the Repo (D42, D54) and the sealing predicate joins on it,
 // so two Repos may declare the same gate name at different scales and neither
-// answer moves the other. The second half is a fact about what the store permits
-// rather than about what it should: the *event* that closes a gate carries its own
-// repo dimension (D56), and nothing checks it against the subject's Repo — so a
-// command running in one Repo's tier context can close a gate on another Repo's
-// Matter and seal it.
+// answer moves the other. A close must also carry its subject's Repo, even when
+// the caller bypasses locator resolution and submits drafts directly.
 func TestOneReposDeclarationsSayNothingAboutAnothersMatters(t *testing.T) {
 	h := newHarness(t)
 
@@ -994,23 +991,68 @@ func TestOneReposDeclarationsSayNothingAboutAnothersMatters(t *testing.T) {
 	h.wantArchive("Done here, with this Repo's matter-scale gate open")
 	other.wantArchive("Done there, where the same gate name binds to Steps", theirs)
 
-	// Closing it in the other Repo's tier context seals a Matter of this one.
-	// Recorded because it is what the store does, not because it is right: the
-	// event's repo dimension is the other Repo's and the node's is not.
-	other.closeGate(mine, "reviewed-local", ScaleMatter)
-	h.wantArchive("sealed by a close that ran in another Repo's tier context", mine)
-
-	closed := h.lastEventOf(mine)
-	if closed.Repo != otherRepo {
-		t.Errorf("the close carries repo %s, want the other Repo %s", closed.Repo, otherRepo)
+	stage := h.stage(mine, "stage-01", "A Stage here")
+	step := h.step(stage, "step-01", "A Step here")
+	before := h.snapshotProjection()
+	log := h.rowsOf("events", "")
+	for _, subject := range []struct {
+		node  string
+		scale Scale
+	}{{mine, ScaleMatter}, {stage, ScaleStage}, {step, ScaleStep}} {
+		// The first draft is valid and would project a gate row. The mismatched
+		// second draft must roll back the whole command, not just its own row.
+		err := other.commitError(func(context.Context, *Tx) ([]Draft, error) {
+			return []Draft{
+				{Type: TypeGateClosed, Subject: theirs, Payload: GateClosed{Gate: "local-check", Scale: ScaleMatter}},
+				{Type: TypeGateClosed, Subject: subject.node, Payload: GateClosed{Gate: "reviewed-local", Scale: subject.scale}},
+			}, nil
+		})
+		refusalMentions(t, "a close from another Repo", err, "gate.closed subject belongs to another Repo")
+		h.wantSameProjection("after a refused cross-Repo close", before, h.snapshotProjection())
+		wantSameRows(t, "log after a refused cross-Repo close", log, h.rowsOf("events", ""))
 	}
-	h.wantRow("a gate closed across Repos", "gate_state", "node = ?", []any{mine}, map[string]any{
-		"node":       mine,
-		"gate":       "reviewed-local",
-		"scale":      ScaleMatter,
-		"closed_at":  closed.OccurredAt.UTC().Format(timestampLayout),
-		"last_event": closed.ID,
-	})
+	h.wantArchive("after cross-Repo closes were refused")
+	other.wantArchive("the other Repo is unchanged", theirs)
+
+	// Rejection does not consume the gate slot or prevent identity-based reads
+	// across Repos. The rightful close still seals this Matter.
+	if node, err := other.Node(other.ctx, mine); err != nil || node.Repo != h.Repo {
+		t.Fatalf("read another Repo's node: %+v, %v", node, err)
+	}
+	h.closeGate(mine, "reviewed-local", ScaleMatter)
+	h.wantArchive("closed in its own Repo", mine)
+	before = h.snapshotProjection()
+	if err := h.Rebuild(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.wantSameProjection("after replaying valid multi-Repo history", before, h.snapshotProjection())
+}
+
+func TestRebuildRejectsACrossRepoGateCloseWithoutPartialProjection(t *testing.T) {
+	h := newHarness(t)
+	otherRepo := h.attachRepo(RepoAttached{Label: "other"})
+	h.declareGate("reviewed-local", ScaleMatter)
+	matter := h.matter("unsealed", "A Matter awaiting its gate")
+	h.start(matter)
+	h.finish(matter)
+	before := h.snapshotProjection()
+
+	// Model a malformed imported/raw history in a disposable store. SQL admits
+	// the envelope; replay must enforce the same subject Repo floor as Commit.
+	raw := h.rawRowFrom(h.lastEventOf(matter))
+	raw.eventType = TypeGateClosed
+	raw.repo, raw.clone, raw.worktree = otherRepo, nil, nil
+	raw.payload = `{"gate":"reviewed-local","scale":"matter"}`
+	if err := raw.insert(h); err != nil {
+		t.Fatalf("insert raw gate evidence: %v", err)
+	}
+	log := h.rowsOf("events", "")
+	err := h.Rebuild(h.ctx)
+	refusalMentions(t, "replaying a cross-Repo close", err, "gate.closed subject belongs to another Repo")
+	refusalMentions(t, "identifying the rejected event", err, raw.id)
+	h.wantSameProjection("after a refused rebuild", before, h.snapshotProjection())
+	wantSameRows(t, "raw history is not rewritten", log, h.rowsOf("events", ""))
+	h.wantArchive("a rejected raw close cannot seal the Matter")
 }
 
 // TestAGateClosedAgainstARemovedNodeSealsNothing is the tombstone case.

@@ -509,7 +509,7 @@ func TestTrackerStatePushAdvancesAnApprovedEntryAndNeverRegresses(t *testing.T) 
 			Ref: "GH-42", Disposition: TrackerActive, Lease: "opaque-rev-2",
 		}}}, nil
 	})
-	refusalMentions(t, "regressing a completed reference", err, "touched 0 projection rows")
+	refusalMentions(t, "regressing a completed reference", err, "cannot follow a completed push")
 	if got := len(h.eventsOf(regression)); got != before {
 		t.Fatalf("refused regression appended %d events", got-before)
 	}
@@ -518,6 +518,87 @@ func TestTrackerStatePushAdvancesAnApprovedEntryAndNeverRegresses(t *testing.T) 
 	}
 	if state != "approved" {
 		t.Fatalf("refused regression changed its outbox state to %s", state)
+	}
+}
+
+func TestObservedTrackerStateReconstructionAndTerminalProtection(t *testing.T) {
+	for _, terminal := range []TrackerDisposition{TrackerCompleted, TrackerCanceled} {
+		t.Run(string(terminal), func(t *testing.T) {
+			h := newHarness(t)
+			const ref = "GH-observed"
+			propose := func(disposition TrackerDisposition) string {
+				t.Helper()
+				event := h.proposeAdhoc(TrackerAdhocProposed{Kind: AdhocState, Ref: ref, Disposition: disposition})
+				entry, err := h.OutboxEntryByBirth(h.ctx, h.Repo, event.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.commit(Draft{Type: TypeOutboxApproved, Subject: entry.ID, Payload: OutboxApproved{}})
+				return entry.ID
+			}
+			observed := propose(terminal)
+			payload := TrackerStateObserved{Ref: ref, Disposition: terminal, Lease: "observed-version"}
+			h.commit(Draft{Type: TypeTrackerStateObserved, Subject: observed, Payload: payload})
+			before := h.rowsOf("events", "")
+			err := h.commitError(func(context.Context, *Tx) ([]Draft, error) {
+				return []Draft{{Type: TypeTrackerStateObserved, Subject: observed, Payload: payload}}, nil
+			})
+			refusalMentions(t, "duplicate observation", err, "touched 0 projection rows")
+			wantSameRows(t, "events after duplicate observation", before, h.rowsOf("events", ""))
+
+			// Emulate the pre-fix projection: the observation event and flushed
+			// outbox exist, but the concurrency record does not. Opening under
+			// the new projection version must recover it without provider work.
+			if err := h.setMeta(h.ctx, "rebuilding", "1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.rawExec(`DELETE FROM tracker_push_records`); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.rawExec(`DELETE FROM store_meta WHERE key='rebuilding'`); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.setMeta(h.ctx, projectionVersionKey, "13"); err != nil {
+				t.Fatal(err)
+			}
+			h, err = h.reopen(shipped(), latestVersion(shipped()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantSameRows(t, "events after observation recovery", before, h.rowsOf("events", ""))
+			record, err := h.TrackerPushRecord(h.ctx, ref)
+			if err != nil || record.Disposition != terminal || record.Lease != "observed-version" || !record.Observed || record.LastPushed != "" {
+				t.Fatalf("recovered observation = %+v, %v", record, err)
+			}
+			h.commit(Draft{Type: TypeTrackerStateObserved, Subject: propose(TrackerActive), Payload: TrackerStateObserved{Ref: ref, Disposition: TrackerActive, Lease: "reopened"}})
+			h.commit(Draft{Type: TypeTrackerStatePushed, Subject: propose(terminal), Payload: TrackerStatePushed{Ref: ref, Disposition: terminal, Lease: "written"}})
+			h.commit(Draft{Type: TypeTrackerStateObserved, Subject: propose(TrackerActive), Payload: TrackerStateObserved{Ref: ref, Disposition: TrackerActive, Lease: "after-write"}})
+			if err := h.Rebuild(h.ctx); err != nil {
+				t.Fatal(err)
+			}
+			record, err = h.TrackerPushRecord(h.ctx, ref)
+			if err != nil || record.LastPushed != terminal || !record.Observed || record.Lease != "after-write" || record.Disposition != TrackerActive {
+				t.Fatalf("observation lost the actual write guard: %+v, %v", record, err)
+			}
+			for _, disposition := range []TrackerDisposition{TrackerActive, TrackerCompleted, TrackerCanceled} {
+				if disposition == terminal {
+					continue
+				}
+				entry := propose(disposition)
+				before := h.rowsOf("events", "")
+				err := h.commitError(func(context.Context, *Tx) ([]Draft, error) {
+					return []Draft{{Type: TypeTrackerStatePushed, Subject: entry, Payload: TrackerStatePushed{Ref: ref, Disposition: disposition, Lease: "regressed-version"}}}, nil
+				})
+				refusalMentions(t, "terminal regression", err, "cannot follow a "+string(terminal)+" push")
+				wantSameRows(t, "events after refused regression", before, h.rowsOf("events", ""))
+				if got, err := h.OutboxEntry(h.ctx, h.Repo, entry); err != nil || got.State != "approved" || got.Attempts != 0 || got.Lease != "after-write" {
+					t.Fatalf("refused regression changed outbox: %+v, %v", got, err)
+				}
+				if got, err := h.TrackerPushRecord(h.ctx, ref); err != nil || got != record {
+					t.Fatalf("refused regression changed observation: %+v, %v", got, err)
+				}
+			}
+		})
 	}
 }
 

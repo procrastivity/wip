@@ -70,6 +70,7 @@ func Command(streams *iostreams.Streams, build buildinfo.Info, root *cobra.Comma
 			}
 
 			findings, err := guards.Run(cmd.Context(), s, dir,
+				legacyRepoFindings,
 				func(ctx context.Context, s *store.Store, _ string) ([]guards.Finding, error) {
 					repo := report.Repo
 					if !report.Known {
@@ -192,4 +193,19 @@ func findingsError(findings []guards.Finding) error {
 		return nil
 	}
 	return wiperr.New("doctor.findings-present", fmt.Sprintf("%d finding(s) reported; see above", failing))
+}
+
+func legacyRepoFindings(ctx context.Context, s *store.Store, _ string) ([]guards.Finding, error) {
+	mismatches, err := s.LegacyRepoMismatches(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var findings []guards.Finding
+	for _, m := range mismatches {
+		findings = append(findings, guards.Finding{
+			Code:    "advisory.legacy-repo-mismatch",
+			Message: fmt.Sprintf("Preserved historical %s %s: event Repo %s differs from subject Repo %s.", m.Type, m.EventID, m.EventRepo, m.SubjectRepo),
+		})
+	}
+	return findings, nil
 }

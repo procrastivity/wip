@@ -240,14 +240,9 @@ type TrackerStatePushed struct {
 	Lease       string             `json:"lease"`
 }
 
-// TrackerStateObserved records that a provider was already at the requested
-// disposition. The event subject is the outbox entry. Ref identifies the
-// external item, and Lease is the opaque token read with the observed state.
-type TrackerStateObserved struct {
-	Ref         string             `json:"ref"`
-	Disposition TrackerDisposition `json:"disposition"`
-	Lease       string             `json:"lease"`
-}
+// TrackerStateObserved records convergence without a write. Disposition is
+// the candidate, which the provider may already have advanced beyond.
+type TrackerStateObserved TrackerStatePushed
 
 // TrackerItemCreated records an unambiguous successful response for one
 // delegated creation entry. Ref remains in the event log after retirement.

@@ -838,14 +838,140 @@ func TestAProjectionBuiltUnderOlderRulesIsRefoldedAtOpen(t *testing.T) {
 		t.Errorf("the store records projection version %q (present %v), want %q", recorded, present, want)
 	}
 
-	// A refold is a fold and not a migration: the log is untouched and no backup
-	// is taken, because nothing about the schema changed.
+	// A projection bump blocks downgrade even when the schema is unchanged.
 	wantSameRows(t, "the log after a refold", log, refolded.rowsOf("events", ""))
-	if got := backupsIn(t, dir); len(got) != 0 {
-		t.Errorf("a projection refold wrote %v; the sidecar belongs to schema migrations", got)
+	if got := backupsIn(t, dir); len(got) != 1 {
+		t.Errorf("a projection refold wrote %v, want one pre-upgrade backup", got)
 	}
 	if got := refolded.SchemaVersion(); got != latestVersion(shipped()) {
 		t.Errorf("a projection refold moved the schema version to v%d", got)
+	}
+}
+
+func TestRepoValidationBoundarySurvivesRefolds(t *testing.T) {
+	for _, scale := range []Scale{ScaleMatter, ScaleStage, ScaleStep} {
+		t.Run(string(scale), func(t *testing.T) {
+			h := newHarness(t)
+			other := h.attachRepo(RepoAttached{Label: "other"})
+			matter := h.matter("historical", "Historical work")
+			stage := h.stage(matter, "stage-01", "Stage")
+			step := h.step(stage, "step-01", "Step")
+			node := map[Scale]string{ScaleMatter: matter, ScaleStage: stage, ScaleStep: step}[scale]
+			gate := h.rawRowFrom(h.birthEventOf(node))
+			gate.eventType, gate.repo, gate.clone, gate.worktree = TypeGateClosed, other, nil, nil
+			gate.payload = fmt.Sprintf(`{"gate":"historical","scale":%q}`, scale)
+			if err := gate.insert(h); err != nil {
+				t.Fatal(err)
+			}
+			clone := h.rawRowFrom(h.birthEventOf(h.Clone))
+			clone.subject, clone.repo = h.NewID(), other
+			clone.payload = fmt.Sprintf(`{"repo":%q,"git_common_dir":"/legacy/.git","label":"legacy"}`, h.Repo)
+			if err := clone.insert(h); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.rawExec(`DELETE FROM store_meta WHERE key=?`, repoCutoffKey); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.setMeta(h.ctx, projectionVersionKey, "13"); err != nil {
+				t.Fatal(err)
+			}
+			log := h.rowsOf("events", "")
+			up, err := h.reopen(shipped(), latestVersion(shipped()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantSameRows(t, "preserved prefix", log, up.rowsOf("events", ""))
+			want := []LegacyRepoMismatch{{gate.id, TypeGateClosed, other, h.Repo}, {clone.id, TypeCloneAttached, other, h.Repo}}
+			if got, err := up.LegacyRepoMismatches(up.ctx); err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("legacy findings = %+v, %v; want %+v", got, err, want)
+			}
+			up.closeGate(node, "local", scale)
+			before := up.snapshotProjection()
+			if err := up.Rebuild(up.ctx); err != nil {
+				t.Fatal(err)
+			}
+			up.wantSameProjection("legacy effects after rebuild", before, up.snapshotProjection())
+			late := up.rawRowFrom(up.lastEventOf(node))
+			late.repo, late.clone, late.worktree = other, nil, nil
+			late.payload = fmt.Sprintf(`{"gate":"late","scale":%q}`, scale)
+			if err := late.insert(up); err != nil {
+				t.Fatal(err)
+			}
+			refusalMentions(t, "late raw gate", up.Rebuild(up.ctx), late.id)
+			up.wantSameProjection("after refused rebuild", before, up.snapshotProjection())
+			if err := up.setMeta(up.ctx, projectionVersionKey, "14"); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				_, err := Open(up.Path())
+				refusalMentions(t, "refold cannot widen the prefix", err, late.id)
+			}
+			if got, err := repoValidationCutoff(up.ctx, up.db); err != nil || got != clone.id {
+				t.Fatalf("cutoff = %q, %v; want %q", got, err, clone.id)
+			}
+		})
+	}
+}
+
+func TestProjectionActivationIsAtomic(t *testing.T) {
+	h := newHarness(t)
+	matter := h.matter("old", "Old title")
+	if err := h.rawExec(`DELETE FROM store_meta WHERE key=?`, repoCutoffKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.setMeta(h.ctx, projectionVersionKey, "13"); err != nil {
+		t.Fatal(err)
+	}
+	// Keep this connection open: the backup must include committed WAL frames.
+	newer := h.commit(renderDraft(matter))[0]
+	if err := h.rawExec(`UPDATE nodes SET title='stale',last_event=? WHERE id=?`, newer.ID, matter); err != nil {
+		t.Fatal(err)
+	}
+	before, log, meta := h.snapshotProjection(), h.rowsOf("events", ""), h.rowsOf("store_meta", "")
+	for _, point := range []string{"INSERT ON store_meta WHEN NEW.key='repo_validation_v1_legacy_through'", "INSERT ON nodes", "UPDATE ON store_meta WHEN NEW.key='projection_version'"} {
+		if err := h.rawExec(`CREATE TRIGGER stop_activation BEFORE ` + point + ` BEGIN SELECT RAISE(ABORT,'activation fault'); END`); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Open(h.Path())
+		refusalMentions(t, point, err, "activation fault")
+		h.wantSameProjection(point, before, h.snapshotProjection())
+		wantSameRows(t, point, log, h.rowsOf("events", ""))
+		wantSameRows(t, point, meta, h.rowsOf("store_meta", ""))
+		if err := h.rawExec(`DROP TRIGGER stop_activation`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := filepath.Dir(h.Path())
+	results := make(chan error, 2)
+	for range 2 {
+		go func() {
+			s, err := Open(h.Path())
+			if err == nil {
+				err = s.Close()
+			}
+			results <- err
+		}()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	backups := backupsIn(t, dir)
+	if len(backups) != 4 {
+		t.Fatalf("want three failed attempts and one successful activation, got %v", backups)
+	}
+	for _, name := range backups {
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, name)+"?mode=ro")
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := h.wrap(&Store{db: db, version: h.version})
+		wantSameRows(t, name, log, saved.rowsOf("events", ""))
+		wantSameRows(t, name, meta, saved.rowsOf("store_meta", ""))
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

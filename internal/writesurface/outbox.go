@@ -74,7 +74,7 @@ func PushTrackerState(ctx context.Context, s *store.Store, actor store.Actor, re
 
 // ObserveTrackerState records a state candidate that already held at the
 // provider. The observation flushes the entry without claiming an external
-// write or advancing wip's push record.
+// write and retains the observed lease for subsequent conditional deliveries.
 func ObserveTrackerState(ctx context.Context, s *store.Store, actor store.Actor, repo, id, ref string, disposition store.TrackerDisposition, lease string) error {
 	if ref == "" || lease == "" {
 		return wiperr.New("validation.invalid-tracker-result", "an observed state needs a reference and lease")

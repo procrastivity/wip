@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/procrastivity/wip/internal/store"
 	"github.com/procrastivity/wip/internal/tracker"
+	"github.com/procrastivity/wip/internal/writesurface"
 )
 
 func TestCreateDeduplicatesHalfFailedReplay(t *testing.T) {
@@ -509,6 +511,123 @@ func TestFlushRejectsMismatchedStatePatchResponsesWithoutRecordingPush(t *testin
 				}
 			}
 		})
+	}
+}
+
+// Exercise the real adapter and flush boundary against disposable HTTP and SQL
+// stores. Unchanged versions must permit a later write; drift must refuse it.
+func TestConvergenceRetainsLeaseForSubsequentStateDelivery(t *testing.T) {
+	for _, priorPush := range []bool{false, true} {
+		for _, rebuild := range []bool{false, true} {
+			for _, drift := range []bool{false, true} {
+				t.Run(fmt.Sprintf("prior-push=%t/rebuild=%t/drift=%t", priorPush, rebuild, drift), func(t *testing.T) {
+					ctx := context.Background()
+					s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer func() { _ = s.Close() }()
+					var repo string
+					_, err = s.Commit(ctx, store.Request{Actor: store.ActorHuman}, func(_ context.Context, tx *store.Tx) ([]store.Draft, error) {
+						repo = tx.NewID()
+						return []store.Draft{{Type: store.TypeRepoAttached, Subject: repo, Env: &store.Env{Repo: repo}, Payload: store.RepoAttached{}}}, nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					const ref = "https://github.com/acme/widget/issues/17"
+					propose := func(disposition store.TrackerDisposition) store.OutboxEntry {
+						t.Helper()
+						entry, err := writesurface.ProposeTrackerState(ctx, s, store.ActorHuman, repo, ref, disposition)
+						if err != nil {
+							t.Fatal(err)
+						}
+						entry, err = writesurface.OutboxApprove(ctx, s, store.ActorHuman, repo, entry.ID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return entry
+					}
+					if priorPush {
+						entry := propose(store.TrackerActive)
+						if err := writesurface.PushTrackerState(ctx, s, store.ActorHuman, repo, entry.ID, ref, store.TrackerActive, "old-version"); err != nil {
+							t.Fatal(err)
+						}
+					}
+					remote := issue{State: "open", UpdatedAt: "observed-version"}
+					patches := 0
+					adapter := newTestAdapter(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path != "/repos/acme/widget/issues/17" {
+							t.Errorf("unexpected path: %s", r.URL.Path)
+						}
+						switch r.Method {
+						case http.MethodGet:
+						case http.MethodPatch:
+							patches++
+							remote = issue{State: "closed", StateReason: "completed", UpdatedAt: "written-version"}
+						default:
+							t.Errorf("unexpected method: %s", r.Method)
+						}
+						_ = json.NewEncoder(w).Encode(remote)
+					}))
+					flush := func(id, want string) {
+						t.Helper()
+						report, err := tracker.Flush(ctx, s, store.ActorHuman, repo, adapter)
+						if err != nil || len(report.Entries) != 1 || report.Entries[0].ID != id || report.Entries[0].State != want {
+							t.Fatalf("Flush = %+v, %v; want %s for %s", report, err, want, id)
+						}
+					}
+					observed := propose(store.TrackerActive)
+					flush(observed.ID, "converged")
+					if patches != 0 {
+						t.Fatalf("convergence wrote the provider %d times", patches)
+					}
+					if rebuild {
+						if err := s.Rebuild(ctx); err != nil {
+							t.Fatal(err)
+						}
+					}
+					record, err := s.TrackerPushRecord(ctx, ref)
+					if err != nil || !record.Observed || record.Lease != "observed-version" || record.Outbox != observed.ID {
+						t.Errorf("converged record = %+v, %v", record, err)
+					}
+					// Reflushing must neither repeat delivery nor advance attempts.
+					if report, err := tracker.Flush(ctx, s, store.ActorHuman, repo, adapter); err != nil || len(report.Entries) != 0 {
+						t.Fatalf("repeat Flush = %+v, %v", report, err)
+					}
+					if entry, err := s.OutboxEntry(ctx, repo, observed.ID); err != nil || entry.Attempts != 1 || entry.IdempotencyKey != observed.IdempotencyKey {
+						t.Fatalf("observed entry changed on replay: %+v, %v", entry, err)
+					}
+					next := propose(store.TrackerCompleted)
+					if next.Lease != "observed-version" {
+						t.Errorf("subsequent proposal lease = %q", next.Lease)
+					}
+					wantState, wantPatches := "flushed", 1
+					if drift {
+						remote.UpdatedAt = "external-edit-version"
+						wantState, wantPatches = "withheld", 0
+					}
+					flush(next.ID, wantState)
+					if patches != wantPatches {
+						t.Fatalf("provider PATCHes = %d, want %d", patches, wantPatches)
+					}
+					entry, err := s.OutboxEntry(ctx, repo, next.ID)
+					if err != nil || entry.State != wantState || entry.Attempts != 1 {
+						t.Fatalf("subsequent entry = %+v, %v", entry, err)
+					}
+					record, err = s.TrackerPushRecord(ctx, ref)
+					if err != nil || record.Observed != drift {
+						t.Fatalf("subsequent record = %+v, %v", record, err)
+					}
+					if drift && (!strings.Contains(entry.Reason, "external-edit-version") || record.Lease != "observed-version") {
+						t.Fatalf("drift lost refusal or previous lease: entry=%+v record=%+v", entry, record)
+					}
+					if !drift && (record.Disposition != store.TrackerCompleted || record.Lease != "written-version") {
+						t.Fatalf("successful delivery record = %+v", record)
+					}
+				})
+			}
+		}
 	}
 }
 

@@ -13,12 +13,8 @@ import (
 
 // applyEvent folds one event into the projection.
 //
-// This function is the projection's entire definition. Its only data argument is
-// an event, so there is no expressible way to move the projection that is not a
-// consequence of something in the log — and the same function serves the live
-// write path (Store.Commit) and the rebuild path (Store.Rebuild), which is what
-// makes "the projection holds no fact the log does not" a property of the code
-// rather than a claim in a comment.
+// Commit and Rebuild share foldEvent. Only replay can select the earlier Repo
+// checks, using the store's fixed local boundary rather than sender metadata.
 //
 // A type with no rule here is a mistake, not a default: the switch is total over
 // the registered taxonomy, and render.performed is the one member that
@@ -28,6 +24,11 @@ func applyEvent(ctx context.Context, tx *sql.Tx, ev Event) error {
 }
 
 func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion int) error {
+	// All admissions, including locally stamped sync effects, are strict.
+	return foldEvent(ctx, tx, ev, schemaVersion, false)
+}
+
+func foldEvent(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion int, legacyRepoRules bool) error {
 	switch ev.Type {
 	case TypeWorkSnapshot:
 		return projectWorkSnapshot(ctx, tx, ev)
@@ -70,7 +71,7 @@ func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion 
 
 	// ---- gate ------------------------------------------------------------
 	case TypeGateClosed:
-		if err := closeGate(ctx, tx, ev); err != nil {
+		if err := closeGate(ctx, tx, ev, legacyRepoRules); err != nil {
 			return err
 		}
 		return projectGateCandidates(ctx, tx, ev)
@@ -133,10 +134,8 @@ func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion 
 		return projectAdhocCandidate(ctx, tx, ev)
 	case TypeTrackerItemCreated:
 		return recordTrackerItemCreated(ctx, tx, ev, schemaVersion)
-	case TypeTrackerStatePushed:
-		return recordTrackerStatePush(ctx, tx, ev)
-	case TypeTrackerStateObserved:
-		return recordTrackerStateObserved(ctx, tx, ev)
+	case TypeTrackerStatePushed, TypeTrackerStateObserved:
+		return recordTrackerState(ctx, tx, ev)
 	case TypeOutboxApproved:
 		return approveOutbox(ctx, tx, ev)
 	case TypeOutboxDeclined:
@@ -154,7 +153,7 @@ func applyEventVersion(ctx context.Context, tx *sql.Tx, ev Event, schemaVersion 
 	case TypeRepoAttached:
 		return insertRepo(ctx, tx, ev)
 	case TypeCloneAttached:
-		return insertClone(ctx, tx, ev)
+		return insertClone(ctx, tx, ev, legacyRepoRules)
 	case TypeWorktreeAttached:
 		return insertWorktree(ctx, tx, ev)
 	case TypeRepoKeyAdopted:
@@ -235,7 +234,7 @@ var projectionTables = append(append([]string{}, v1ProjectionTables...),
 // Rebuild throws the projection away and folds the whole log back over it.
 //
 // It is the recovery and verification operation the shape buys, not a query
-// path. Because the live path and this one call the same applyEvent, a rebuild
+// path. Because the live path and this one call the same foldEvent, a rebuild
 // reproducing the maintained projection column-for-column is a test rather than
 // an argument.
 //
@@ -251,6 +250,20 @@ func (s *Store) Rebuild(ctx context.Context) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := s.rebuild(ctx, tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("store: commit rebuild: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) rebuild(ctx context.Context, tx *sql.Tx) error {
+	cutoff, err := repoValidationCutoff(ctx, tx)
+	if err != nil {
+		return err
+	}
 	events, err := (View{q: tx, schemaVersion: s.version}).Events(ctx)
 	if err != nil {
 		return err
@@ -274,15 +287,12 @@ func (s *Store) Rebuild(ctx context.Context) error {
 		}
 	}
 	for _, ev := range events {
-		if err := applyEventVersion(ctx, tx, ev, s.schemaVersion); err != nil {
+		if err := foldEvent(ctx, tx, ev, s.schemaVersion, ev.ID <= cutoff); err != nil {
 			return fmt.Errorf("store: rebuild at event %s: %w", ev.ID, err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM store_meta WHERE key = ?`, rebuildSentinel); err != nil {
 		return fmt.Errorf("store: rebuild: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit rebuild: %w", err)
 	}
 	return nil
 }
@@ -491,7 +501,7 @@ func bindReference(ctx context.Context, tx *sql.Tx, ev Event) error {
 // Gates
 // ---------------------------------------------------------------------------
 
-func closeGate(ctx context.Context, tx *sql.Tx, ev Event) error {
+func closeGate(ctx context.Context, tx *sql.Tx, ev Event, legacyRepoRules bool) error {
 	var p GateClosed
 	if err := decode(ev, &p); err != nil {
 		return err
@@ -510,12 +520,16 @@ func closeGate(ctx context.Context, tx *sql.Tx, ev Event) error {
 	// node is the same known gap `content.created` and `dependency.added` have,
 	// and D44 keeps its history readable either way.
 	var kind Scale
+	var repo string
 	switch err := tx.QueryRowContext(ctx,
-		`SELECT kind FROM nodes WHERE id = ?`, ev.Subject).Scan(&kind); {
+		`SELECT kind, repo FROM nodes WHERE id = ?`, ev.Subject).Scan(&kind, &repo); {
 	case err == sql.ErrNoRows:
 		return fmt.Errorf("store: %s names no node as its subject (%s)", ev.Type, ev.Subject)
 	case err != nil:
 		return fmt.Errorf("store: project %s: %w", ev.Type, err)
+	}
+	if !legacyRepoRules && repo != ev.Repo {
+		return fmt.Errorf("store: %s subject belongs to another Repo (%s), not event Repo %s", ev.Type, repo, ev.Repo)
 	}
 	if p.Scale != kind {
 		return fmt.Errorf("store: %s closes %s at %s scale against a %s: a gate closes at the scale of its subject (D12)",
@@ -1411,13 +1425,24 @@ func trackerAggregate(ctx context.Context, tx *sql.Tx, ref string) (TrackerDispo
 	return v.TrackerAggregate(ctx, ref)
 }
 
-func recordTrackerStatePush(ctx context.Context, tx *sql.Tx, ev Event) error {
+// A convergence supplies a lease, not a write. Only an actual push can
+// establish a terminal write guard, and later observations cannot clear it.
+func recordTrackerState(ctx context.Context, tx *sql.Tx, ev Event) error {
 	var p TrackerStatePushed
 	if err := decodeStrict(ev, &p); err != nil {
 		return err
 	}
 	if p.Ref == "" || p.Lease == "" || (p.Disposition != TrackerActive && p.Disposition != TrackerCompleted && p.Disposition != TrackerCanceled) {
 		return fmt.Errorf("store: %s has an invalid reference, disposition, or lease", ev.Type)
+	}
+	if ev.Type == TypeTrackerStatePushed {
+		prior, found, err := (View{q: tx, schemaVersion: latestVersion(register)}).FindTrackerPushRecord(ctx, p.Ref)
+		if err != nil {
+			return err
+		}
+		if found && prior.Regresses(p.Disposition) {
+			return fmt.Errorf("store: %s cannot follow a %s push with %s", ev.Type, prior.LastPushed, p.Disposition)
+		}
 	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE outbox_entries SET state='flushed',reason='',attempts=attempts+1,last_event=?
@@ -1437,30 +1462,10 @@ func recordTrackerStatePush(ctx context.Context, tx *sql.Tx, ev Event) error {
 		   disposition=excluded.disposition,
 		   lease=excluded.lease,
 		   outbox=excluded.outbox,
-		   last_event=excluded.last_event
-		 WHERE tracker_push_records.disposition='active'
-		    OR tracker_push_records.disposition=excluded.disposition`,
+		   last_event=excluded.last_event`,
 		p.Ref, p.Disposition, p.Lease, ev.Subject, ev.ID, ev.ID)
 	if err != nil {
 		return fmt.Errorf("store: project %s push record: %w", ev.Type, err)
-	}
-	return exactlyRows(res, 1, ev)
-}
-
-func recordTrackerStateObserved(ctx context.Context, tx *sql.Tx, ev Event) error {
-	var p TrackerStateObserved
-	if err := decodeStrict(ev, &p); err != nil {
-		return err
-	}
-	if p.Ref == "" || p.Lease == "" || (p.Disposition != TrackerActive && p.Disposition != TrackerCompleted && p.Disposition != TrackerCanceled) {
-		return fmt.Errorf("store: %s has an invalid reference, disposition, or lease", ev.Type)
-	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE outbox_entries SET state='flushed',reason='',attempts=attempts+1,last_event=?
-		 WHERE id=? AND repo=? AND kind='state' AND state='approved' AND ref=?`,
-		ev.ID, ev.Subject, ev.Repo, p.Ref)
-	if err != nil {
-		return fmt.Errorf("store: project %s outbox: %w", ev.Type, err)
 	}
 	return exactlyRows(res, 1, ev)
 }
@@ -1659,10 +1664,13 @@ func insertRepo(ctx context.Context, tx *sql.Tx, ev Event) error {
 	return nil
 }
 
-func insertClone(ctx context.Context, tx *sql.Tx, ev Event) error {
+func insertClone(ctx context.Context, tx *sql.Tx, ev Event, legacyRepoRules bool) error {
 	var p CloneAttached
 	if err := decode(ev, &p); err != nil {
 		return err
+	}
+	if !legacyRepoRules && p.Repo != ev.Repo {
+		return fmt.Errorf("store: %s payload Repo must match its repo dimension", ev.Type)
 	}
 	_, err := tx.ExecContext(ctx,
 		`INSERT INTO clones (id, repo, git_common_dir, label, birth_event, last_event)

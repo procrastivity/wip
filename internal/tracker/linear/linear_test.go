@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
 	"github.com/procrastivity/wip/internal/tracker"
+	"github.com/procrastivity/wip/internal/writesurface"
 )
 
 const (
@@ -422,6 +424,66 @@ func TestStateDeliveryImplementsTheLeaseMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFlushAfterObservedLinearReopen(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	var repo string
+	_, err = s.Commit(ctx, store.Request{Actor: store.ActorHuman}, func(_ context.Context, tx *store.Tx) ([]store.Draft, error) {
+		repo = tx.NewID()
+		return []store.Draft{{Type: store.TypeRepoAttached, Subject: repo, Env: &store.Env{Repo: repo}, Payload: store.RepoAttached{}}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := workflowState{ID: completeState, Name: "Done", Type: "completed"}
+	state, lease := done, "closed"
+	reads, writes := 0, 0
+	adapter := newTestAdapter(t, func(t *testing.T, req gqlTestRequest) testResponse {
+		switch req.OperationName {
+		case "ReadIssue":
+			reads++
+			return issueResponse(state, lease)
+		case "WorkflowStates":
+			return workflowResponse(done)
+		case "UpdateIssueState":
+			writes++
+			return gqlData(map[string]any{"issueUpdate": map[string]any{"success": true, "issue": issueMap(done, "written")}})
+		default:
+			t.Fatalf("unexpected operation %s", req.OperationName)
+			return testResponse{}
+		}
+	})
+	flush := func(candidate store.TrackerDisposition, want string, wantReads, wantWrites int) {
+		t.Helper()
+		entry, err := writesurface.ProposeTrackerState(ctx, s, store.ActorHuman, repo, "BDS-124", candidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := writesurface.OutboxApprove(ctx, s, store.ActorHuman, repo, entry.ID); err != nil {
+			t.Fatal(err)
+		}
+		report, err := tracker.Flush(ctx, s, store.ActorHuman, repo, adapter)
+		if err != nil || len(report.Entries) != 1 || report.Entries[0].State != want || reads != wantReads || writes != wantWrites {
+			t.Fatalf("flush = %+v, %v; reads=%d writes=%d", report, err, reads, writes)
+		}
+	}
+	flush(store.TrackerCompleted, "converged", 1, 0)
+	state, lease = workflowState{ID: startedState, Name: "Doing", Type: "started"}, "reopened"
+	flush(store.TrackerActive, "converged", 2, 0)
+	if err := s.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	lease = "edited"
+	flush(store.TrackerCompleted, "withheld", 3, 0)
+	flush(store.TrackerActive, "converged", 4, 0)
+	flush(store.TrackerCompleted, "flushed", 5, 1)
+	flush(store.TrackerActive, "withheld", 5, 1)
 }
 
 func TestStateConvergenceNeedsNoWorkflowStateLookup(t *testing.T) {

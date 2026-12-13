@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 )
@@ -105,7 +107,12 @@ func latestVersion(reg []migration) int {
 // change is exactly for.
 // Version 13 retains creation references already present in tracker.item-created
 // events, including confirmations recorded before reference readback existed.
-const projectionVersion = 13
+// Version 15 supersedes the v14 lease-only build. It keeps observations
+// separate from writes and pins the local prefix predating Repo validation.
+const projectionVersion = 15
+
+// The policy version belongs to the key, independent of future refolds.
+const repoCutoffKey = "repo_validation_v1_legacy_through"
 
 // projectionVersionKey is where the store records the projection version it was
 // last folded under.
@@ -369,6 +376,21 @@ func backup(ctx context.Context, db *sql.DB, path string, fromVersion int) (stri
 	}
 	defer func() { _ = src.Close() }()
 
+	out, err := reserveBackup(path, fromVersion)
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(out, src); err != nil {
+		_ = out.Close()
+		return "", fmt.Errorf("store: write backup %s: %w", out.Name(), err)
+	}
+	if err := out.Close(); err != nil {
+		return "", fmt.Errorf("store: close backup %s: %w", out.Name(), err)
+	}
+	return out.Name(), nil
+}
+
+func reserveBackup(path string, fromVersion int) (*os.File, error) {
 	// O_EXCL always, and a name that steps aside when it is taken. Two rules
 	// pulling against each other, both load-bearing: a backup that overwrote the
 	// one already there would destroy exactly what it exists to preserve, and an
@@ -378,25 +400,73 @@ func backup(ctx context.Context, db *sql.DB, path string, fromVersion int) (stri
 	// failed a moment ago, which is the open that most needs its own copy.
 	base := backupPath(path, fromVersion, clock())
 	dst := base
-	var out *os.File
 	for n := 2; ; n++ {
-		out, err = os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
-			break
+			return out, nil
 		}
 		if !errors.Is(err, fs.ErrExist) || n > backupCollisions {
-			return "", fmt.Errorf("store: create backup %s: %w", dst, err)
+			return nil, fmt.Errorf("store: create backup %s: %w", dst, err)
 		}
 		dst = fmt.Sprintf("%s-%d", base, n)
 	}
-	if _, err := io.Copy(out, src); err != nil {
-		_ = out.Close()
-		return "", fmt.Errorf("store: write backup %s: %w", dst, err)
+}
+
+// The activation transaction holds the writer reservation but hasn't written
+// anything yet. A separate reader sees exactly that committed snapshot, WAL
+// included, without trying to checkpoint underneath the writer.
+func (s *Store) backupProjection(ctx context.Context) error {
+	path, err := filepath.Abs(s.path)
+	if err != nil {
+		return err
 	}
+	source := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite", source.String())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	out, err := reserveBackup(path, s.version)
+	if err != nil {
+		return err
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.Remove(out.Name())
+		}
+	}()
 	if err := out.Close(); err != nil {
-		return "", fmt.Errorf("store: close backup %s: %w", dst, err)
+		return err
 	}
-	return dst, nil
+	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, out.Name()); err != nil {
+		return err
+	}
+	source.Path = out.Name()
+	check, err := sql.Open("sqlite", source.String())
+	if err != nil {
+		return err
+	}
+	defer func() { _ = check.Close() }()
+	var result string
+	if err := check.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&result); err != nil {
+		return err
+	}
+	if result != "ok" {
+		return fmt.Errorf("backup integrity check: %s", result)
+	}
+	complete = true
+	return nil
+}
+
+func repoValidationCutoff(ctx context.Context, q querier) (string, error) {
+	var cutoff string
+	err := q.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key=?
+		AND (value='' OR EXISTS (SELECT 1 FROM events WHERE id=store_meta.value))`, repoCutoffKey).Scan(&cutoff)
+	if err != nil {
+		return "", fmt.Errorf("store: read Repo validation boundary: %w", err)
+	}
+	return cutoff, nil
 }
 
 // ensureProjectionVersion folds the log again if the projection this database
@@ -410,43 +480,70 @@ func (s *Store) ensureProjectionVersion(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !present {
-		// A store being born: its projection is current by definition.
-		return s.setMeta(ctx, projectionVersionKey, fmt.Sprint(projectionVersion))
+	if present && recorded == strconv.Itoa(projectionVersion) {
+		_, err := repoValidationCutoff(ctx, s.db)
+		return err
 	}
-	// strconv.Atoi and not a scan: a scan accepts a leading number and discards
-	// whatever follows it, so a garbled `1x` would read as 1 and the store would
-	// decide it had nothing to refold. Silently skipping a rebuild the store needs
-	// is the one wrong answer this branch can give.
-	have, err := strconv.Atoi(recorded)
+	// Recheck under BEGIN IMMEDIATE. A competing opener may have already
+	// activated the policy; it must never be moved to a later log position.
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: %s records an unreadable projection version %q", projectionVersionKey, recorded)
+		return err
 	}
-	switch {
-	case have == projectionVersion:
-		return nil
-	case have > projectionVersion:
-		return fmt.Errorf(
-			"store: this store's projection was built by a newer wip (v%d; this one folds v%d)", have, projectionVersion)
-	default:
-		if err := s.Rebuild(ctx); err != nil {
+	defer func() { _ = tx.Rollback() }()
+	recorded, present, err = (View{q: tx}).meta(ctx, projectionVersionKey)
+	if err != nil {
+		return err
+	}
+	if present {
+		have, err := strconv.Atoi(recorded)
+		if err != nil {
+			return fmt.Errorf("store: %s records an unreadable projection version %q", projectionVersionKey, recorded)
+		}
+		if have > projectionVersion {
+			return fmt.Errorf("store: this store's projection was built by a newer wip (v%d; this one folds v%d)", have, projectionVersion)
+		}
+		if have == projectionVersion {
+			_, err := repoValidationCutoff(ctx, tx)
+			return err
+		}
+		if err := s.backupProjection(ctx); err != nil {
+			return fmt.Errorf("store: backup before projection upgrade: %w", err)
+		}
+		if have < 15 {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO store_meta(key,value)
+				SELECT ?, COALESCE(MAX(id),'') FROM events`, repoCutoffKey); err != nil {
+				return err
+			}
+		}
+		if err := s.rebuild(ctx, tx); err != nil {
 			return fmt.Errorf("store: rebuilding the projection from v%d to v%d: %w", have, projectionVersion, err)
 		}
-		return s.setMeta(ctx, projectionVersionKey, fmt.Sprint(projectionVersion))
+	} else {
+		// Fresh stores have no legacy events. A missing version on a populated
+		// log must never grant it a newly calculated historical exception.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO store_meta(key,value) VALUES (?, '')`, repoCutoffKey); err != nil {
+			return err
+		}
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO store_meta(key,value) VALUES (?,?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, projectionVersionKey, strconv.Itoa(projectionVersion)); err != nil {
+		return fmt.Errorf("store: record projection version: %w", err)
+	}
+	return tx.Commit()
 }
 
 // meta reads one store_meta value.
-func (s *Store) meta(ctx context.Context, key string) (string, bool, error) {
-	var v string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key = ?`, key).Scan(&v)
+func (v View) meta(ctx context.Context, key string) (string, bool, error) {
+	var value string
+	err := v.q.QueryRowContext(ctx, `SELECT value FROM store_meta WHERE key = ?`, key).Scan(&value)
 	if err == sql.ErrNoRows {
 		return "", false, nil
 	}
 	if err != nil {
 		return "", false, fmt.Errorf("store: read %s: %w", key, err)
 	}
-	return v, true, nil
+	return value, true, nil
 }
 
 // setMeta writes one store_meta value.

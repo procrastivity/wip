@@ -99,8 +99,8 @@ func Flush(ctx context.Context, s *store.Store, actor store.Actor, repo string, 
 		if err != nil {
 			return report, err
 		}
-		if found && regresses(record.Disposition, disposition) {
-			reason := fmt.Sprintf("local regression: %s cannot follow %s", disposition, record.Disposition)
+		if found && record.Regresses(disposition) {
+			reason := fmt.Sprintf("local regression: %s cannot follow %s", disposition, record.LastPushed)
 			if err := writesurface.WithholdOutbox(ctx, s, actor, repo, entry.ID, reason, false, store.CauseLocalRegression); err != nil {
 				return report, err
 			}
@@ -156,13 +156,6 @@ func stateDisposition(payload json.RawMessage) (store.TrackerDisposition, error)
 	default:
 		return "", fmt.Errorf("invalid disposition %q", p.Disposition)
 	}
-}
-
-func regresses(previous, candidate store.TrackerDisposition) bool {
-	if previous == store.TrackerActive {
-		return false
-	}
-	return candidate != previous
 }
 
 func recordResult(ctx context.Context, s *store.Store, actor store.Actor, repo string, entry store.OutboxEntry, result Result) (string, string, error) {

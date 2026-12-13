@@ -436,8 +436,8 @@ func TestConvergedEntriesUseKindSpecificSuccessMarkers(t *testing.T) {
 	if observed.Ref != state.Ref || observed.Disposition != store.TrackerCompleted || observed.Lease != "observed-lease" {
 		t.Fatalf("observed payload = %+v", observed)
 	}
-	if _, found, err := f.s.FindTrackerPushRecord(f.ctx, state.Ref); err != nil || found {
-		t.Fatalf("state observation claimed a push record: found=%v err=%v", found, err)
+	if record, err := f.s.TrackerPushRecord(f.ctx, state.Ref); err != nil || !record.Observed || record.Lease != "observed-lease" {
+		t.Fatalf("state observation lost concurrency state or provenance: record=%+v err=%v", record, err)
 	}
 }
 

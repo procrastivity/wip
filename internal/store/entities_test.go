@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -258,6 +259,114 @@ func TestACloneKeysOnItsGitCommonDirAndLabelsAreUniquePerRepo(t *testing.T) {
 	h.wantRowCount("two Repos with a clone called main", "clones", "label = 'main'", nil, 2)
 	if elsewhere == h.Clone {
 		t.Error("the second Repo's main clone reused the first one's identity")
+	}
+
+	before := h.snapshotProjection()
+	if err := h.Rebuild(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.wantSameProjection("valid clone attachments after rebuild", before, h.snapshotProjection())
+	got, ok, err := h.CloneByCommonDir(h.ctx, "/tmp/elsewhere/.git")
+	if err != nil || !ok || got.ID != elsewhere || got.Repo != other {
+		t.Errorf("foreign clone discovery = %+v (found=%v, err=%v)", got, ok, err)
+	}
+}
+
+func TestValidRawCloneAttachmentReplays(t *testing.T) {
+	h := newHarness(t)
+	other := h.attachRepo(RepoAttached{Label: "other"})
+	clone := h.attachClone(CloneAttached{Repo: other, GitCommonDir: "/tmp/other/.git", Label: "main"})
+	row := h.rawRowFrom(h.birthEventOf(clone))
+	row.subject = h.NewID()
+	row.payload = fmt.Sprintf(`{"repo":%q,"git_common_dir":"/tmp/imported/.git","label":"imported"}`, other)
+	if err := row.insert(h); err != nil {
+		t.Fatal(err)
+	}
+	log := h.rowsOf("events", "1=1")
+	if err := h.Rebuild(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := h.CloneByCommonDir(h.ctx, "/tmp/imported/.git")
+	if err != nil || !ok || got.ID != row.subject || got.Repo != other {
+		t.Errorf("replayed raw clone = %+v (found=%v, err=%v)", got, ok, err)
+	}
+	before := h.snapshotProjection()
+	if err := h.setMeta(h.ctx, projectionVersionKey, "0"); err != nil {
+		t.Fatal(err)
+	}
+	h, err = h.reopen(register, latestVersion(register))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.wantSameProjection("valid clone history after upgrade refold", before, h.snapshotProjection())
+	if !reflect.DeepEqual(log, h.rowsOf("events", "1=1")) {
+		t.Error("replaying valid clone history changed the log")
+	}
+}
+
+func TestCloneAttachmentRejectsMismatchedRepoAtomically(t *testing.T) {
+	for _, mode := range []string{"commit", "replay", "upgrade"} {
+		for _, reverse := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/reverse=%v", mode, reverse), func(t *testing.T) {
+				h := newHarness(t)
+				other := h.attachRepo(RepoAttached{Label: "other"})
+				eventRepo, payloadRepo := h.Repo, other
+				if reverse {
+					eventRepo, payloadRepo = payloadRepo, eventRepo
+				}
+				env := h.with(Env{Repo: eventRepo})
+				valid := Draft{
+					Type: TypeCloneAttached, Subject: h.NewID(),
+					Payload: CloneAttached{Repo: eventRepo, GitCommonDir: "/tmp/valid/.git", Label: "valid"},
+				}
+				invalid := Draft{
+					Type: TypeCloneAttached, Subject: h.NewID(),
+					Payload: CloneAttached{Repo: payloadRepo, GitCommonDir: "/tmp/mismatch/.git", Label: "mismatch"},
+				}
+				if mode != "commit" {
+					// Raw history bypasses Commit. Keep the payload valid and change
+					// only its event's Repo, using a new subject to avoid a duplicate.
+					template := env.commit(valid)[0]
+					row := h.rawRowFrom(template)
+					row.subject = invalid.Subject
+					row.repo = payloadRepo
+					row.payload = fmt.Sprintf(`{"repo":%q,"git_common_dir":"/tmp/mismatch/.git","label":"mismatch"}`, eventRepo)
+					if err := row.insert(h); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := h.snapshotProjection()
+				log := h.rowsOf("events", "1=1")
+				var err error
+				switch mode {
+				case "replay":
+					err = h.Rebuild(h.ctx)
+				case "upgrade":
+					if err := h.setMeta(h.ctx, projectionVersionKey, "0"); err != nil {
+						t.Fatal(err)
+					}
+					_, err = h.reopen(register, latestVersion(register))
+				default:
+					err = env.commitError(func(context.Context, *Tx) ([]Draft, error) {
+						return []Draft{valid, invalid}, nil
+					})
+				}
+				refusalMentions(t, "mismatched clone attachment", err, "clone.attached payload Repo must match its repo dimension")
+				if mode == "upgrade" {
+					// Skip the refold on the next open so the failed open's
+					// durable state can be inspected, without repairing history.
+					setMetaAround(t, h.Path(), projectionVersionKey, fmt.Sprint(projectionVersion))
+					h, err = h.reopen(register, latestVersion(register))
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				h.wantSameProjection("after refused clone attachment", before, h.snapshotProjection())
+				if !reflect.DeepEqual(log, h.rowsOf("events", "1=1")) {
+					t.Error("refused clone attachment changed the log")
+				}
+			})
+		}
 	}
 }
 

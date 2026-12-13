@@ -510,6 +510,47 @@ func gateSyncGroup(t *testing.T, s *store.Store, host, subject, kind string) sto
 	return labBacklogSource(t, s, host, subject, kind)
 }
 
+func TestSharedStoreDelayedGateUsesReceiverRepo(t *testing.T) {
+	f := newRelationFixture(t)
+	if err := writesurface.DeclareGate(labCtx, f.sa, f.a.repo, "delayed", store.ScaleStep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writesurface.CloseGate(labCtx, f.sa, store.ActorHuman, f.a.repo, "delayed", f.step1.ID); err != nil {
+		t.Fatal(err)
+	}
+	source := gateSyncGroup(t, f.sa, "A", f.step1.ID, store.TypeGateClosed)
+	// Both the sender's ID and timestamp predate this local Repo. Neither
+	// authorizes an effect on a node outside the receiving binding.
+	var other string
+	_, err := f.sb.Commit(labCtx, store.Request{Actor: store.ActorHuman}, func(_ context.Context, tx *store.Tx) ([]store.Draft, error) {
+		other = tx.NewID()
+		return []store.Draft{{Type: store.TypeRepoAttached, Subject: other, Env: &store.Env{Repo: other}, Payload: store.RepoAttached{Label: "other"}}}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := labEvents(t, f.sb)
+	for range 2 {
+		d := labImportBound(t, f.sb, source, other, "conflict")
+		// First contact records the receiving Repo's own seal snapshot.
+		added := labEvents(t, f.sb)[len(before):]
+		if !strings.Contains(d.Reason, "gate subject belongs to another Repo") || len(d.Effects) != 0 || len(added) != 1 || added[0].Type != store.TypeGateSealObserved || added[0].Repo != other {
+			t.Fatalf("foreign close affected receiver: %+v", d)
+		}
+	}
+	if err := writesurface.DeclareGate(labCtx, f.sb, f.b.repo, "delayed", store.ScaleStep); err != nil {
+		t.Fatal(err)
+	}
+	d := labImportBound(t, f.sb, source, f.b.repo, "integrated")
+	retry := labImportBound(t, f.sb, source, f.b.repo, "integrated")
+	if len(d.Effects) != 1 || d.Effects[0] <= before[len(before)-1].ID || !slices.Equal(d.Effects, retry.Effects) {
+		t.Fatalf("expected one fresh, stable receiver effect: %v, %v", d.Effects, retry.Effects)
+	}
+	if err := f.sb.Rebuild(labCtx); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The gate family crosses the wire as retained facts: a Repo-keyed
 // declaration lands under the paired Repo (subject remapped, never a
 // second opinion), a close satisfies the receiver's gate_state, an

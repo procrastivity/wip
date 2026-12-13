@@ -1510,9 +1510,8 @@ func experimentSameStrings(a, b []string) bool {
 
 // experimentClassifyGateNode admits the three node-subject gate facts —
 // gate.exemption-repaired, gate.closed and gate.dismissed. The subject is a
-// node whose Repo must be the mapped one even where the fold itself does
-// not ask (closeGate reads kind alone), because a gate fact keys at Repo
-// scope. Each type then pre-validates exactly the fold's own floors:
+// node whose Repo must be the mapped one, because a gate fact keys at Repo
+// scope. Each type then pre-validates the fold's own floors:
 // repair needs a declared gate and a live node at its bound scale; close
 // needs the declared scale, a matching kind and a free (node, gate) slot —
 // and deliberately tolerates a tombstoned subject, the same D44 history
