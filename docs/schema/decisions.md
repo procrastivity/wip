@@ -312,6 +312,40 @@ removed, the owning test fails, the guard is restored.
   rebuild the store needs is the one wrong answer that branch can give, and that
   is the answer it gave. It is `strconv.Atoi` now.
 
+## Projection 15 preserves historical Repo effects and recovers leases
+
+Every new `gate.closed` must name a node in the event's Repo (BDS-326).
+Every new `clone.attached` must give that same Repo in its payload (BDS-325).
+A mismatch rolls back the whole command. Identity-based reads across Repos
+still work. Incoming sync effects use the receiver's rules, regardless of the
+sender's event ID, date or version.
+
+On first upgrade, `store_meta.repo_validation_v1_legacy_through` records the
+highest existing local event ID under the writer lock. Fresh stores record an
+empty boundary. The log requires strictly increasing IDs. Rebuild keeps the
+old gate seals and payload-assigned Clone owners through that position only;
+it enforces all other checks throughout. Later refolds never move the boundary.
+Keep the metadata with the log: importing events alone cannot reproduce the
+same historical interpretation. `wip doctor` reports each preserved mismatch
+with its event ID and both Repos. The old log cannot distinguish an otherwise
+valid raw insert from an accepted command. Neither gets rewritten.
+
+For each tracker reference, the latest push or observation supplies the lease
+and candidate disposition (BDS-311). Only a successful push establishes the
+terminal write guard. An observed completion can be followed by an observed
+reopen; neither event proves that wip wrote the provider's state.
+
+Stop writers and sync before upgrading. An already-open old process cannot
+enforce these rules. Before refolding, wip saves a WAL-consistent SQLite
+sidecar (`wip.db.bak-<schema>-<time>`) and checks its integrity. The cutoff,
+refold and projection version commit together or roll back together. Schema
+migrations retain their separate pre-migration backup and transaction rules.
+Validate before resuming writes or sync. Older binaries refuse projection 15.
+To roll back, stop all handles and restore the pre-upgrade database with its
+original blob files, keeping any newer WAL and SHM files away from the restore.
+Do not lower the version marker. Restoring after writes resume would lose new
+work and could invalidate sync receipts.
+
 ## Known gaps, deliberately not closed here
 
 Each of these is real, verified, and belongs to somebody else — recorded so the
@@ -324,8 +358,6 @@ next Matter finds them rather than rediscovering them.
 - **`backlog.planned` and `batch.joined` accept any node where a Matter is
   meant** (`REFERENCES nodes(id)` with no kind check). Left to the verb layer,
   consistent with `guards` owning the cycle and gate-order preconditions.
-- **`clone.attached` never checks `payload.repo == event.repo`**, though
-  `insertRepo` checks the analogous thing for itself.
 - **A tombstone can be undone by raw SQL.** `UPDATE edges SET tombstone_event =
   NULL, last_event = <newer>` succeeds; the `advance` trigger only catches the
   careless form. "A tombstone is final" wants a trigger, which is a migration.
@@ -335,13 +367,6 @@ next Matter finds them rather than rediscovering them.
   (`dependency.added` is mitigated: `edges_in_force` keeps such an edge out of
   every read. `gate.closed` is mitigated too: `archived_matters` excludes
   tombstoned Matters before it ever looks at a gate.)
-- **A `gate.closed` may run in another Repo's tier context.** Nothing compares
-  the event's `repo` dimension with the Repo of the node it closes a gate
-  against, so a command running in Repo B closes a gate on a Matter of Repo A
-  and seals it under A's declarations. Same family as `clone.attached` never
-  checking `payload.repo == event.repo`, and the same answer: the verb layer
-  resolves the tier context, and a mismatch is a caller that lied about where it
-  was.
 - **`InProgress` answers store-wide, with no Repo dimension.** Invariant 2's
   query is one seek into `nodes_lifecycle`, which is keyed
   `(lifecycle, birth_event)` and carries no Repo — so "what is in progress"
