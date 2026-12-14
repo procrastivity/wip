@@ -168,6 +168,21 @@ func TestBirth_MatterLocatorOverride(t *testing.T) {
 	if dup.exitCode != 1 {
 		t.Fatalf("colliding override: exit=%d, want 1 (validation)", dup.exitCode)
 	}
+
+	// Repo scope is observable even when both Repos share one local store.
+	// A uniqueness constraint over locator alone would wrongly reject this.
+	other := newGitRepo(t, "other-widget")
+	if r := runIn(t, other, dbEnv, "init"); r.exitCode != 0 {
+		t.Fatalf("other init: exit=%d stderr=%q", r.exitCode, r.stderr)
+	}
+	r := runIn(t, other, dbEnv, "plumbing", "matter", "create", "--title", "Other repo matter", "--locator", matter.Locator, "--json")
+	if r.exitCode != 0 {
+		t.Fatalf("same locator in another Repo: exit=%d stderr=%q", r.exitCode, r.stderr)
+	}
+	second := mustJSON[nodePayload](t, r.stdout)
+	if second.ID == matter.ID || second.Locator != matter.Locator || second.Title != "Other repo matter" {
+		t.Fatalf("Repo-scoped locator merged identities: first=%+v second=%+v", matter, second)
+	}
 }
 
 func dbEnvPath(dbEnv []string) string {
