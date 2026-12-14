@@ -1225,7 +1225,7 @@ func experimentClassify(ctx context.Context, v View, a ExperimentAction, subject
 	}
 	if e.Type == TypeGateDeclared || e.Type == TypeGateClosed ||
 		e.Type == TypeGateDismissed || e.Type == TypeGateExemptionRepaired {
-		return experimentClassifyGate(ctx, v, a)
+		return experimentClassifyGate(ctx, v, a, source, target)
 	}
 	if e.Type == TypeReferenceAdded || e.Type == TypeReferenceRemoved ||
 		e.Type == TypeReferenceRebound {

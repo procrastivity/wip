@@ -73,6 +73,14 @@ func TestEventedConfigMigrationMintsSyntheticHistoryReproducingEveryRow(t *testi
 		t.Fatalf("legacy RepairGateExemption: %v", err)
 	}
 
+	// Older writers allowed a close at the subject's kind even when the gate
+	// bound to another scale. The later declaration backfill must preserve
+	// both that Step evidence and the parent's separate Matter close.
+	legacyMatter := h.matter("legacy-closes", "Historical gate evidence")
+	legacyStep := h.step(legacyMatter, "step-01", "Historical Step close")
+	h.closeGate(legacyStep, "reviewed-local", ScaleStep)
+	h.closeGate(legacyMatter, "reviewed-local", ScaleMatter)
+
 	before := h.snapshotProjection()
 	h.wantRowCount("before the migration", "config", "", nil, 3)
 	h.wantRowCount("before the migration", "gate_declarations", "", nil, 2)

@@ -68,6 +68,37 @@ Content IDs are also global: reuse is a retained conflict even when
 the existing row belongs to another subject or is tombstoned. Accepted bytes remain
 unchanged and unrelated later inbox records can still be processed.
 
+## Historical gate closes can predate declaration backfills
+
+Schema v13 synthesized `gate.declared` events from existing configuration rows.
+Those events record the backfill time, not the original declaration time. Older
+writers checked the gate name but recorded the subject's kind without requiring
+the declaration's scale to match. Portable admission preserves that historical
+close only when its payload scale matches the subject and retained declaration
+evidence proves all of the following:
+
+- The declaration is an origin `system:migration` event with no exemption snapshot.
+- Its gate and scale match the receiver's declaration.
+- It comes from the close's publisher and original Repo, mapped in the current
+  receiving association to a declaration effect in this receiver Repo.
+- The close's original event ID and timestamp both precede the backfill's.
+
+This is source-attested compatibility evidence, not proof of the emitting binary.
+A receiver's newer effect clock does not establish historical eligibility.
+Missing or incompatible backfill evidence leaves scale disagreement a conflict;
+ordinary declarations, other origins, and closes at or after the backfill do not
+qualify. New local closes still require declaration-scale equality. Baseline,
+Repo, subject-kind, identity and occupied-slot checks remain in force. This
+exception does not apply to dismissals or exemption repairs and does not change
+cancellation handling. No live conflict is automatically acknowledged or repaired.
+
+`TestSharedStoreHistoricalGateClose` reconstructs dependencies in disposable
+stores around the recorded August Step close, later Matter close and September
+migration declaration from BDS-338. It retains their recorded envelopes and uses
+fixture baselines, rather than claiming an exact replay of the full live store.
+The migration regression separately runs the real v12-to-current migration with
+both historical close scales and verifies that all projected rows survive.
+
 ## Receiving gate requirements preserves proven prior seals
 
 Schema v18 adds local `gate.seal-observed` evidence and portable `gate.adopted`
