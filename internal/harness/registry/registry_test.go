@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/harness/amp"
@@ -10,7 +11,36 @@ import (
 	"github.com/procrastivity/wip/internal/harness/opencode"
 	"github.com/procrastivity/wip/internal/harness/pi"
 	"github.com/procrastivity/wip/internal/harness/registry"
+	"github.com/procrastivity/wip/internal/manifest"
 )
+
+func TestGenerate_DispatchEngagementLifecycle(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	m := manifest.Manifest{Tool: manifest.Tool{Name: "wip"}, SchemaVersion: manifest.SchemaVersion}
+	for _, h := range registry.All {
+		t.Run(h.Name, func(t *testing.T) {
+			files, err := h.Generate(m)
+			if err != nil {
+				t.Fatalf("Generate: %v", err)
+			}
+			skill := strings.Join(strings.Fields(string(files["SKILL.md"])), " ")
+			for _, want := range []string{
+				"Start each engagement with `wip plumbing refresh` then `wip plumbing status`",
+				"Refresh can reuse an open Dispatch",
+				"report the inherited Dispatch instead of silently reusing it",
+				"Before handing off to another agent or harness, stopping for a human decision, or ending work",
+				"run `wip plumbing dispatch close` as the last Wip mutation",
+				"Closing the Dispatch ends the engagement; it does not finish the Matter",
+				"Close removes its scratch directory",
+				"A later engagement starts with refresh again",
+			} {
+				if !strings.Contains(skill, want) {
+					t.Errorf("SKILL.md missing lifecycle guidance %q", want)
+				}
+			}
+		})
+	}
+}
 
 func TestAll_OrderAndCompleteness(t *testing.T) {
 	want := []string{claudecode.Name, amp.Name, codex.Name, devin.Name, pi.Name, opencode.Name}

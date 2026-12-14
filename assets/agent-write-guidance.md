@@ -1,3 +1,11 @@
+## Dispatch engagement lifecycle
+
+A Dispatch brackets one agent engagement in this worktree, including a manually launched session. Start each engagement with `wip plumbing refresh` then `wip plumbing status`, and retain the Dispatch ID and scratch directory refresh reports. Refresh can reuse an open Dispatch: if it belongs to an earlier engagement, report the inherited Dispatch instead of silently reusing it or closing another active agent's Dispatch.
+
+Before handing off to another agent or harness, stopping for a human decision, or ending work, record durable findings and handoff context through Wip verbs, then run `wip plumbing dispatch close` as the last Wip mutation. Closing the Dispatch ends the engagement; it does not finish the Matter or resolve the pending decision. Close removes its scratch directory, so save anything needed later through a Wip verb before closing. A later engagement starts with refresh again; do not refresh after close just to check the result, because refresh can open another Dispatch. Report a close failure so the next agent knows the Dispatch may still be open.
+
+## Writes and generated files
+
 if you are an agent following harness instructions: your prose input goes
 through a verb argument, stdin, or a scratch-file reference — never a file
 edit. `.wip/generated/` is a snapshot from the last `wip plumbing refresh`, not live
