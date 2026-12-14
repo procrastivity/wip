@@ -59,6 +59,115 @@ func matterMarkdown(t *testing.T, cur Current, locator string) string {
 	return string(data)
 }
 
+func TestChildBodiesVisibleOnceInFreshSnapshots(t *testing.T) {
+	s, _, cur := setup(t)
+	m := matter(t, s, cur.Repo.ID, "Body projection")
+	st := stage(t, s, cur.Repo.ID, m, "Investigation")
+	direct := step(t, s, cur.Repo.ID, m, "Direct")
+	grouped := step(t, s, cur.Repo.ID, m+"/"+st, "Grouped")
+	bodyOnly := stage(t, s, cur.Repo.ID, m, "Sketch only")
+	quiet := step(t, s, cur.Repo.ID, m, "No body")
+	empty := step(t, s, cur.Repo.ID, m, "Empty body")
+	writeOnce(t, s, cur.Repo.ID, m+"/"+empty, store.KindBody, nil)
+
+	// Every payload is distinct so missing and duplicated content cannot cancel
+	// each other out. Bodies include Markdown and differing newline boundaries.
+	wantFiles := map[string]string{"Matter body stays here": "matter.md"}
+	writeOnce(t, s, cur.Repo.ID, m, store.KindBody, []byte("Matter body stays here"))
+	for _, node := range []struct{ locator, body string }{
+		{st, "Stage sketch\n\n- preserve this list\n"},
+		{direct, "Direct step sketch without a final newline"},
+		{st + "/" + grouped, "Grouped step sketch\r\n  indented prose\r\n"},
+		{bodyOnly, "Body-only stage sketch"},
+	} {
+		writeOnce(t, s, cur.Repo.ID, m+"/"+node.locator, store.KindBody, []byte(node.body))
+		wantFiles[node.body] = "roadmap.md"
+	}
+	for _, locator := range []string{st, direct, grouped} {
+		wp, finding := "Workplan for "+locator, "Finding for "+locator
+		writeOnce(t, s, cur.Repo.ID, m+"/"+locator, store.KindWorkplan, []byte(wp))
+		appendFinding(t, s, cur.Repo.ID, m+"/"+locator, []byte(finding))
+		wantFiles[wp] = "workplan-" + locator + ".md"
+		wantFiles[finding] = "findings-" + locator + ".md"
+	}
+
+	check := func(result Result) {
+		t.Helper()
+		dir := filepath.Join(GeneratedDir(cur.Root), m)
+		files := map[string]string{}
+		for _, name := range generatedNames(t, dir) {
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[name] = string(data)
+		}
+		for payload, name := range wantFiles {
+			if strings.Count(files[name], payload) != 1 {
+				t.Errorf("%s must contain %q exactly once", name, payload)
+			}
+			for other, data := range files {
+				if other != name && strings.Contains(data, payload) {
+					t.Errorf("%q duplicated into %s", payload, other)
+				}
+			}
+		}
+		for _, locator := range []string{st, direct, grouped, bodyOnly} {
+			if !strings.Contains(files["roadmap.md"], "\n## Body — "+locator+" — ") {
+				t.Errorf("roadmap does not identify body owner %s", locator)
+			}
+		}
+		for _, locator := range []string{quiet, empty} {
+			if strings.Contains(files["roadmap.md"], "\n## Body — "+locator+" — ") {
+				t.Errorf("roadmap rendered an empty body section for %s", locator)
+			}
+		}
+		if mode := fileMode(t, filepath.Join(dir, "roadmap.md")); mode != 0o444 {
+			t.Errorf("roadmap mode = %o, want 0444", mode)
+		}
+		if !strings.Contains(strings.Join(result.GeneratedFiles, "\n"), filepath.Join(dir, "roadmap.md")) {
+			t.Error("refresh navigation omitted roadmap.md")
+		}
+	}
+
+	result, err := Refresh(ctx, s, cur, store.ActorHuman, NoPrecondition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(result)
+	if _, err := CloseExplicit(ctx, s, cur, store.ActorHuman); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(WipDir(cur.Root)); err != nil {
+		t.Fatal(err)
+	}
+	// A new dispatch reconstructs the reading path from stored content alone.
+	result, err = Refresh(ctx, s, cur, store.ActorHuman, NoPrecondition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(result)
+	result, err = Render(ctx, s, cur, store.ActorHuman, m+"/"+st+"/"+grouped, NoPrecondition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(result)
+
+	if err := writesurface.RemoveStep(ctx, s, store.ActorHuman, cur.Repo.ID, m+"/"+direct, "obsolete"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Refresh(ctx, s, cur, store.ActorHuman, NoPrecondition); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(GeneratedDir(cur.Root), m, "roadmap.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "Direct step sketch") {
+		t.Error("removed Step body remains in the refreshed roadmap")
+	}
+}
+
 func findingsSuffix(t *testing.T, cur Current, locator string) string {
 	t.Helper()
 	md := matterMarkdown(t, cur, locator)

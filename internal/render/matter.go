@@ -27,7 +27,8 @@ func snapshotNotice(locator string) string {
 // lifecycle, gate state, in-force blocked-by edges, body and findings —
 // content that has to render somewhere regardless of earned shape. A Matter
 // that has additionally earned a Brief and/or a Matter-grain Workplan also
-// gets `brief.md` / `workplan.md`; one with Stages/Steps gets `roadmap.md`,
+// gets `brief.md` / `workplan.md`; one with Stages/Steps gets `roadmap.md`
+// carrying the outline and each Stage/Step's non-empty body,
 // one `workplan-<stage-locator>.md` per Stage with Workplan content, one
 // `workplan-<step-locator>.md` per Step with Workplan content, and one
 // `findings-<locator>.md` per Stage or Step with findings content.
@@ -79,7 +80,7 @@ func renderMatterTree(ctx context.Context, s *store.Store, root string, matter s
 	}
 
 	if len(children) > 0 {
-		if err := renderRoadmap(ctx, s, dir, matter, children); err != nil {
+		if err := renderRoadmap(ctx, s, dir, matter, children, nodes); err != nil {
 			return nil, err
 		}
 		written = append(written, filepath.Join(dir, "roadmap.md"))
@@ -302,7 +303,7 @@ func renderNodeFindings(ctx context.Context, s *store.Store, matter, node store.
 	return []byte(b.String()), true, nil
 }
 
-func renderRoadmap(ctx context.Context, s *store.Store, dir string, matter store.Node, children []store.Node) error {
+func renderRoadmap(ctx context.Context, s *store.Store, dir string, matter store.Node, children, nodes []store.Node) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Roadmap — %s\n\n", matter.Title)
 	b.WriteString(snapshotNotice(matter.Locator))
@@ -311,6 +312,23 @@ func renderRoadmap(ctx context.Context, s *store.Store, dir string, matter store
 		if err := renderRoadmapEntry(ctx, s, &b, child, 0); err != nil {
 			return err
 		}
+	}
+	// Keep the outline compact. Bodies follow once, without copying the
+	// Workplans or findings that already have their own generated files.
+	for _, node := range nodes {
+		if node.Kind != store.ScaleStage && node.Kind != store.ScaleStep {
+			continue
+		}
+		body, _, err := readContentIfAny(ctx, s, node.ID, store.KindBody)
+		if err != nil {
+			return err
+		}
+		if len(body) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\n## Body — %s — %s (%s)\n\n", node.Locator, node.Title, node.Kind)
+		b.Write(body)
+		b.WriteByte('\n')
 	}
 	return writeGenerated(filepath.Join(dir, "roadmap.md"), []byte(b.String()))
 }
