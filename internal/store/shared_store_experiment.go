@@ -1392,7 +1392,13 @@ func experimentLaterAncestorProgress(ctx context.Context, v View, history []Even
 			continue
 		}
 		if _, lifecycle := experimentLifecycleEdges[event.Type]; !lifecycle {
-			return false, nil
+			switch event.Type {
+			case TypeContentAppended, TypeGateClosed, TypeGateExemptionRepaired:
+				// These facts may follow the child too, but must prove the
+				// same source ordering and linked predecessors below.
+			default:
+				return false, nil
+			}
 		}
 		rows, err := v.q.QueryContext(ctx, `SELECT a.id, s.id, s.source FROM experiment_actions a
 		 JOIN experiment_sources s ON s.id=a.source_group

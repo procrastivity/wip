@@ -959,10 +959,19 @@ func TestSharedStoreStartUnderNonPlannedAncestors(t *testing.T) {
 }
 
 func TestSharedStoreStartBeforeLaterAncestorProgress(t *testing.T) {
-	for _, scenario := range []string{"in-order", "late-child", "both-ancestors", "retained-conflict", "local-edit", "local-lifecycle", "other-origin", "stale-observation", "wrong-subject"} {
+	for _, scenario := range []string{"in-order", "late-child", "both-ancestors", "retained-conflict", "local-edit", "local-lifecycle", "other-origin", "stale-observation", "wrong-subject", "finding", "gate-close", "gate-repair", "other-publisher-facts", "broken-predecessor", "stale-finding"} {
 		t.Run(scenario, func(t *testing.T) {
 			p := newLabPair(t)
 			binding := exchangeBind(t, p.fluke, p, "http://127.0.0.1:1/api/organizations/fixture/repos/fixture")
+			facts := scenario == "finding" || scenario == "gate-close" || scenario == "gate-repair" || scenario == "retained-conflict" || scenario == "other-publisher-facts" || scenario == "broken-predecessor"
+			if facts {
+				for _, gate := range []string{"closed", "repaired"} {
+					declaration := labExportAfter(t, p.hybrid, "Hybrid", p.repo, store.TypeGateDeclared, func() error {
+						return writesurface.DeclareGate(labCtx, p.hybrid, p.repo, gate, store.ScaleMatter)
+					})
+					labImportBound(t, p.fluke, declaration, p.repo, "integrated")
+				}
+			}
 			stage := labStageID(t, p.hybrid, p.repo)
 			ancestorStart := labStart(t, p, p.hybrid, "Hybrid", "shared/stage")
 			labImportBound(t, p.fluke, ancestorStart, p.repo, "integrated")
@@ -972,6 +981,13 @@ func TestSharedStoreStartBeforeLaterAncestorProgress(t *testing.T) {
 			if scenario == "stale-observation" {
 				labLifecycle(t, p, p.hybrid, p.fluke, "Hybrid", p.matter, store.TypeMatterPaused, "integrated", labVerbPause(p.hybrid, p.repo, "shared"))
 				labLifecycle(t, p, p.hybrid, p.fluke, "Hybrid", p.matter, store.TypeMatterResumed, "integrated", labVerbResume(p.hybrid, p.repo, "shared"))
+			}
+			if scenario == "stale-finding" {
+				known := labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeContentAppended, func() error {
+					_, err := writesurface.AppendFinding(labCtx, p.hybrid, store.ActorHuman, p.repo, "shared", []byte("known before child"))
+					return err
+				})
+				labImportBound(t, p.fluke, known, p.repo, "integrated")
 			}
 			start := labStart(t, p, p.hybrid, "Hybrid", "shared/step-01")
 			finish := labExportAfter(t, p.hybrid, "Hybrid", p.step1, store.TypeStepFinished, labVerbFinish(p.hybrid, p.repo, "shared/step-01"))
@@ -999,21 +1015,50 @@ func TestSharedStoreStartBeforeLaterAncestorProgress(t *testing.T) {
 					labImportBound(t, p.fluke, source, p.repo, "integrated")
 				}
 			}
+			if facts {
+				var later []store.ExperimentSource
+				if scenario != "gate-close" && scenario != "gate-repair" {
+					later = append(later, labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeContentAppended, func() error {
+						_, err := writesurface.AppendFinding(labCtx, p.hybrid, store.ActorHuman, p.repo, "shared", []byte("later parent finding"))
+						return err
+					}))
+				}
+				if scenario != "finding" && scenario != "gate-repair" {
+					later = append(later, labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeGateClosed, func() error {
+						_, err := writesurface.CloseGate(labCtx, p.hybrid, store.ActorHuman, p.repo, "closed", "shared")
+						return err
+					}))
+				}
+				if scenario != "finding" && scenario != "gate-close" {
+					later = append(later, labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeGateExemptionRepaired, func() error {
+						return p.hybrid.RepairGateExemption(labCtx, p.repo, "repaired", p.matter)
+					}))
+				}
+				for i, source := range later {
+					if scenario == "other-publisher-facts" {
+						source.PublisherID = "Other"
+					}
+					if scenario == "broken-predecessor" && i == len(later)-1 {
+						source.Actions[0].Baseline = parentFinish.Actions[0].Event.ID
+					}
+					labImportBound(t, p.fluke, source, p.repo, "integrated")
+				}
+			}
 			if scenario == "local-edit" {
 				if _, err := writesurface.AppendFinding(labCtx, p.fluke, store.ActorHuman, p.repo, "shared", []byte("independent receiver evidence")); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if scenario == "stale-observation" {
+			if scenario == "stale-observation" || scenario == "stale-finding" {
 				// A real same-origin ancestor event is not enough: the source
-				// already knew the pause/resume before starting this child.
+				// already knew the ancestor advance before starting this child.
 				start.Actions[0].Ancestors[1].Event = ancestorStart.Actions[0].Event.ID
 			}
 			if scenario == "wrong-subject" {
 				start.Actions[0].Ancestors[1].Event = start.Actions[0].Baseline
 			}
 			want, lifecycle := "integrated", store.Done
-			if scenario == "local-edit" || scenario == "local-lifecycle" || scenario == "other-origin" || scenario == "stale-observation" || scenario == "wrong-subject" {
+			if scenario == "local-edit" || scenario == "local-lifecycle" || scenario == "other-origin" || scenario == "stale-observation" || scenario == "wrong-subject" || scenario == "other-publisher-facts" || scenario == "broken-predecessor" || scenario == "stale-finding" {
 				want, lifecycle = "conflict", store.Planned
 			}
 			if scenario == "retained-conflict" {
@@ -1037,8 +1082,16 @@ func TestSharedStoreStartBeforeLaterAncestorProgress(t *testing.T) {
 			followRecheck(t, p.fluke, start, want)
 			labState(t, p.fluke, p.step1, lifecycle)
 			labState(t, p.fluke, p.matter, store.Done)
+			if facts {
+				if satisfied, err := p.fluke.GateSatisfied(labCtx, p.repo, p.matter, "closed"); err != nil || satisfied != (scenario != "finding" && scenario != "gate-repair") {
+					t.Fatalf("delayed child changed parent gate satisfaction: %v %v", satisfied, err)
+				}
+			}
 			before := labEvents(t, p.fluke)
-			labImportBound(t, p.fluke, start, p.repo, want)
+			redelivered := labImportBound(t, p.fluke, start, p.repo, want)
+			if !reflect.DeepEqual(redelivered.Source, start) {
+				t.Fatal("recovery changed source identity")
+			}
 			if !reflect.DeepEqual(before, labEvents(t, p.fluke)) {
 				t.Fatal("redelivery duplicated effects")
 			}
