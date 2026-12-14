@@ -214,9 +214,38 @@ func TestFlushContinuesAcrossEntriesAndRetriesCreationIdempotently(t *testing.T)
 	}
 }
 
+func TestWithheldStateRequiresExplicitRetryToObserveConvergence(t *testing.T) {
+	f := newFixture(t)
+	entry := f.seedCandidate("state", "BDS-124", `{"disposition":"completed"}`)
+	seam := &fakeSeam{results: map[string]Result{entry.ID: {Outcome: LeaseMismatch, Reason: "provider drift"}}}
+	if _, err := Flush(f.ctx, f.s, f.actor, f.repo, seam); err != nil {
+		t.Fatal(err)
+	}
+	seam.results[entry.ID] = Result{Outcome: Converged, Lease: "already-done"}
+	if _, err := Flush(f.ctx, f.s, f.actor, f.repo, seam); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.entry(entry.ID); got.State != "withheld" || len(seam.calls) != 1 {
+		t.Fatalf("withheld work was retried implicitly: %+v, calls=%d", got, len(seam.calls))
+	}
+	if _, err := writesurface.OutboxRetry(f.ctx, f.s, f.actor, f.repo, entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Flush(f.ctx, f.s, f.actor, f.repo, seam); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.entry(entry.ID); got.State != "flushed" || got.Attempts != 2 || got.IdempotencyKey != entry.IdempotencyKey {
+		t.Fatalf("recovered entry = %+v", got)
+	}
+	record, err := f.s.TrackerPushRecord(f.ctx, entry.Ref)
+	if err != nil || record.Lease != "already-done" {
+		t.Fatalf("recovered lease = %+v, %v", record, err)
+	}
+}
+
 func TestFlushComposesStatesKeepsCommentsAndGuardsEachReference(t *testing.T) {
 	f := newFixture(t)
-	oldState := f.seedCandidate("state", "GH-10", `{"kind":"state","disposition":"active"}`)
+	oldState := f.seedCandidate("state", "GH-10", `{"kind":"state","disposition":"completed"}`)
 	newState := f.seedCandidate("state", "GH-10", `{"kind":"state","disposition":"completed"}`)
 	comment1 := f.seedCandidate("comment", "GH-10", `{"kind":"comment","body":"one"}`)
 	comment2 := f.seedCandidate("comment", "GH-10", `{"kind":"comment","body":"two"}`)
@@ -352,7 +381,7 @@ func TestFlushRecordsEveryWithholdCause(t *testing.T) {
 	t.Run("superseded", func(t *testing.T) {
 		f := newFixture(t)
 		entry := f.seedCandidate("state", "GH-compose", `{"disposition":"active"}`)
-		newer := f.seedCandidate("state", "GH-compose", `{"disposition":"completed"}`)
+		newer := f.seedCandidate("state", "GH-compose", `{"disposition":"active"}`)
 		if _, err := Flush(f.ctx, f.s, f.actor, f.repo, &fakeSeam{results: map[string]Result{
 			newer.ID: {Outcome: Delivered, Lease: "lease-newer"},
 		}}); err != nil {
