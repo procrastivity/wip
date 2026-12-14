@@ -1377,11 +1377,11 @@ func experimentGateExempt(ctx context.Context, v View, repo, node, gate string) 
 // can still land — an undeclared gate, an unarrived node, an unmet Done
 // lifecycle, an exempt node still in flight — while divergent scales,
 // spent identities and occupied rows stay inspectable conflicts.
-func experimentClassifyGate(ctx context.Context, v View, a ExperimentAction) (string, string, string, bool, error) {
+func experimentClassifyGate(ctx context.Context, v View, a ExperimentAction, source ExperimentSource, target string) (string, string, string, bool, error) {
 	if a.Event.Type == TypeGateDeclared {
 		return experimentClassifyGateDeclared(ctx, v, a)
 	}
-	return experimentClassifyGateNode(ctx, v, a)
+	return experimentClassifyGateNode(ctx, v, a, source, target)
 }
 
 // experimentClassifyGateDeclared admits gate.declared: the Repo-subject
@@ -1513,14 +1513,14 @@ func experimentSameStrings(a, b []string) bool {
 // node whose Repo must be the mapped one, because a gate fact keys at Repo
 // scope. Each type then pre-validates the fold's own floors:
 // repair needs a declared gate and a live node at its bound scale; close
-// needs the declared scale, a matching kind and a free (node, gate) slot —
-// and deliberately tolerates a tombstoned subject, the same D44 history
-// closeGate keeps; dismiss needs all of that plus a live Done subject, a
+// needs the declared scale (or pre-backfill evidence), a matching kind and a
+// free (node, gate) slot. It tolerates a tombstoned subject, preserving D44
+// history just as closeGate does; dismiss also needs a live Done subject, a
 // non-empty reason and neither a satisfaction row nor an exemption. A
 // synced dismissal lands stamped integrationEffectActor, which
 // dismissalActorAllowed admits as retained source evidence — the source
 // store's own actor floor already ran when the fact was written.
-func experimentClassifyGateNode(ctx context.Context, v View, a ExperimentAction) (string, string, string, bool, error) {
+func experimentClassifyGateNode(ctx context.Context, v View, a ExperimentAction, source ExperimentSource, target string) (string, string, string, bool, error) {
 	refuse := func(reason string) (string, string, string, bool, error) { return "conflict", reason, "", false, nil }
 	wait := func(reason string) (string, string, string, bool, error) { return "pending", reason, "", false, nil }
 	e := a.Event
@@ -1576,7 +1576,13 @@ func experimentClassifyGateNode(ctx context.Context, v View, a ExperimentAction)
 			return wait("gate close awaiting declaration")
 		}
 		if declared != p.Scale {
-			return refuse("gate close disagrees with the declared scale")
+			legacy, err := experimentGateCloseBeforeBackfill(ctx, v, e, p.Gate, declared, source, target)
+			if err != nil {
+				return "", "", "", false, err
+			}
+			if !legacy {
+				return refuse("gate close disagrees with the declared scale")
+			}
 		}
 		// A satisfaction row — close or dismissal — already holds the
 		// (node, gate) slot; source stores never emit a second one.
@@ -1701,6 +1707,51 @@ func experimentClassifyGateNode(ctx context.Context, v View, a ExperimentAction)
 		return wait(reason)
 	}
 	return "integrated", "", "", true, nil
+}
+
+// v13 backfilled existing declarations, not their creation times. Old writers
+// required a declared name but closed at the subject's kind. Admit that retained
+// evidence only before a migration declaration from the same publisher/Repo.
+// Receiver effect IDs and times cannot establish this source-history boundary.
+func experimentGateCloseBeforeBackfill(ctx context.Context, v View, closed Event, gate string, scale Scale, source ExperimentSource, target string) (bool, error) {
+	rows, err := v.q.QueryContext(ctx, `SELECT a.id, s.id, s.source FROM experiment_actions a
+	 JOIN experiment_sources s ON s.id=a.source_group JOIN events e ON e.id=a.effect
+	 WHERE s.target_repo=? AND e.repo=? AND e.type=?
+	 AND COALESCE(json_extract(s.source,'$.PublisherID'),json_extract(s.source,'$.Host'))=?`,
+		target, closed.Repo, TypeGateDeclared, source.publisher())
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var key, group, raw string
+		if err := rows.Scan(&key, &group, &raw); err != nil {
+			return false, err
+		}
+		var retained ExperimentSource
+		if err := json.Unmarshal([]byte(raw), &retained); err != nil {
+			return false, err
+		}
+		expected, err := experimentSourceKey(ctx, v.q, target, retained.Actions[0].Event.ID)
+		if err != nil {
+			return false, err
+		}
+		if group != expected || !experimentSourceCompatible(retained) {
+			continue // Never borrow a retired association's correspondence.
+		}
+		for _, action := range retained.Actions {
+			e := action.Event
+			var p GateDeclared
+			if e.ID != experimentOriginalID(key) || e.Type != TypeGateDeclared || e.Actor != ActorMigration ||
+				!e.IsOrigin() || e.Subject != e.Repo || e.Repo != source.Actions[0].Event.Repo ||
+				e.ID <= closed.ID || !closed.OccurredAt.Before(e.OccurredAt) ||
+				decodeStrict(e, &p) != nil || p.Gate != gate || p.Scale != scale || len(p.Exempt) != 0 {
+				continue
+			}
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // experimentReferenceClaimed reports whether ref already binds a Matter

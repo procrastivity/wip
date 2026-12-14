@@ -510,6 +510,95 @@ func gateSyncGroup(t *testing.T, s *store.Store, host, subject, kind string) sto
 	return labBacklogSource(t, s, host, subject, kind)
 }
 
+// Reconstruct the dependencies in disposable stores; retain the three recorded
+// event envelopes, but use fixture baselines rather than inventing missing history.
+func TestSharedStoreHistoricalGateClose(t *testing.T) {
+	const publisher = "477acf29-682b-438e-b4d5-0324e66dce13"
+	const sourceRepo = "01KYTK9YMZVCHR3MJS9RKTGYRT"
+	const matter = "01KYW8ZXK0XK14JFBE8SQDHF10"
+	const step = "01KZ7GS8Z5KHJXVN6R1971SY79"
+	for _, tc := range []struct {
+		name, actor, publisher, repo, closeTime string
+		scale                                   store.Scale
+		want                                    string
+	}{
+		{"historical", "system:migration", publisher, sourceRepo, "2026-08-05T00:31:26.492Z", store.ScaleStep, "integrated"},
+		{"current source format", "system:migration", publisher, sourceRepo, "2026-08-05T00:31:26.492Z", store.ScaleStep, "integrated"},
+		{"ordinary declaration", "human", publisher, sourceRepo, "2026-08-05T00:31:26.492Z", store.ScaleStep, "conflict"},
+		{"other publisher", "system:migration", "other", sourceRepo, "2026-08-05T00:31:26.492Z", store.ScaleStep, "conflict"},
+		{"other source Repo", "system:migration", publisher, "01KYTK9YMZVCHR3MJS9RKTGYRS", "2026-08-05T00:31:26.492Z", store.ScaleStep, "conflict"},
+		{"after backfill", "system:migration", publisher, sourceRepo, "2026-09-21T00:00:00Z", store.ScaleStep, "conflict"},
+		{"at backfill", "system:migration", publisher, sourceRepo, "2026-09-20T03:05:04.473Z", store.ScaleStep, "conflict"},
+		{"later identity with old timestamp", "system:migration", publisher, sourceRepo, "2026-08-05T00:31:26.492Z", store.ScaleStep, "conflict"},
+		{"wrong subject scale", "system:migration", publisher, sourceRepo, "2026-08-05T00:31:26.492Z", store.ScaleMatter, "conflict"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRelationFixture(t)
+			births := labCommitMixed(t, f.sb, f.b.repo, func(_ context.Context, _ *store.Tx) ([]store.Draft, error) {
+				return []store.Draft{
+					{Type: store.TypeMatterCreated, Subject: matter, Payload: store.NodeBirth{Title: "Run substrate", Locator: "run-substrate"}},
+					{Type: store.TypeStepCreated, Subject: step, Payload: store.NodeBirth{Title: "Durable lifecycle", Locator: "step-01", Parent: matter}, Cause: 0},
+				}, nil
+			})
+			makeSource := func(id, typ, subject, at, baseline string, payload any) store.ExperimentSource {
+				raw, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ts, err := time.Parse(time.RFC3339Nano, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source := store.ExperimentSource{Version: 1, Host: publisher, Actions: []store.ExperimentAction{{
+					Event: store.Event{ID: id, Type: typ, Subject: subject, Repo: sourceRepo, Actor: store.ActorHuman, OccurredAt: ts, Causation: id, Correlation: id, Payload: raw}, Baseline: baseline,
+				}}}
+				if tc.name == "current source format" {
+					source.Version, source.PublisherID, source.Host = 2, source.Host, ""
+				}
+				return source
+			}
+			declaration := makeSource("01M2YCCG6SGKMHAX2QS5BFJ5FX", store.TypeGateDeclared, sourceRepo, "2026-09-20T03:05:04.473Z", "", store.GateDeclared{Gate: "reviewed-local", Scale: store.ScaleMatter})
+			if declaration.Version == 1 {
+				declaration.Host = tc.publisher
+			} else {
+				declaration.PublisherID = tc.publisher
+			}
+			declaration.Actions[0].Event.Actor = store.Actor(tc.actor)
+			declaration.Actions[0].Event.Repo = tc.repo
+			declaration.Actions[0].Event.Subject = tc.repo
+			labImportBound(t, f.sb, declaration, f.b.repo, "integrated")
+			later := makeSource("01KZF9PR31TE66SX1S1K7F30GA", store.TypeGateClosed, matter, "2026-08-07T23:42:32.545Z", births[0].ID, store.GateClosed{Gate: "reviewed-local", Scale: store.ScaleMatter})
+			labImportBound(t, f.sb, later, f.b.repo, "integrated")
+			closed := makeSource("01KZ7NA48WGPM78BTZKHQ3ZGSP", store.TypeGateClosed, step, tc.closeTime, births[1].ID, store.GateClosed{Gate: "reviewed-local", Scale: tc.scale})
+			closed.Actions[0].Parent = matter
+			if tc.name == "later identity with old timestamp" {
+				id := "01M2YCCG6SGKMHAX2QS5BFJ5FY"
+				closed.Actions[0].Event.ID = id
+				closed.Actions[0].Event.Causation = id
+				closed.Actions[0].Event.Correlation = id
+			}
+			d := labImportBound(t, f.sb, closed, f.b.repo, tc.want)
+			if !reflect.DeepEqual(d.Source, closed) {
+				t.Fatal("source identity or evidence changed")
+			}
+			retry := labImportBound(t, f.sb, closed, f.b.repo, tc.want)
+			if !slices.Equal(d.Effects, retry.Effects) {
+				t.Fatal("retry changed effects")
+			}
+			if err := f.sb.Rebuild(labCtx); err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.sb.GateSatisfied(labCtx, f.b.repo, step, "reviewed-local")
+			if err != nil || got != (tc.want == "integrated") {
+				t.Fatalf("Step satisfaction = %v, %v", got, err)
+			}
+			if _, err := writesurface.CloseGate(labCtx, f.sb, store.ActorHuman, f.b.repo, "reviewed-local", f.step2.ID); err == nil || !strings.Contains(err.Error(), "cannot close") {
+				t.Fatalf("new mis-scaled close = %v", err)
+			}
+		})
+	}
+}
+
 func TestSharedStoreDelayedGateUsesReceiverRepo(t *testing.T) {
 	f := newRelationFixture(t)
 	if err := writesurface.DeclareGate(labCtx, f.sa, f.a.repo, "delayed", store.ScaleStep); err != nil {
