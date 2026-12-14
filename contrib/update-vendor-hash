@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Recompute the flake's vendorHash after go.mod or go.sum changes.
+#
+# buildGoModule fetches the modules in a fixed-output derivation, so its hash
+# must change whenever the module graph changes. This script writes a
+# placeholder hash, builds the module derivation (.#default.goModules), reads
+# the hash that nix reports, and writes that hash back. `make deps` runs it
+# after `go mod tidy`, and the vendor-hash pre-commit hook runs it when a commit
+# changes go.mod or go.sum.
+#
+# The placeholder matters: nix skips a fixed-output fetch when the store already
+# holds a path with the expected hash, so a build with the current hash cannot
+# prove that the hash is still right. The fetch with the placeholder downloads
+# every module, which is why this takes seconds to minutes, not milliseconds.
+#
+# Exit codes: 0 when the hash is unchanged, 1 when the script wrote a new hash
+# (pre-commit then stops the commit so that you stage flake.nix), 2 on a usage
+# or build error. With --quiet, an unchanged hash prints nothing.
+#
+# Usage: contrib/update-vendor-hash [--quiet]
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+FLAKE=flake.nix
+ATTR=.#default.goModules
+FAKE='sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+LINE_RE='^( *)vendorHash = "[^"]*";$'
+
+quiet=0
+case ${1-} in
+'') ;;
+--quiet) quiet=1 ;;
+*)
+	echo "usage: $0 [--quiet]" >&2
+	exit 2
+	;;
+esac
+
+count=$(grep -cE "$LINE_RE" "$FLAKE" || true)
+if [ "$count" != 1 ]; then
+	echo "$FLAKE: expected exactly one 'vendorHash = \"...\";' line, found $count" >&2
+	exit 2
+fi
+current=$(grep -E "$LINE_RE" "$FLAKE" | sed -E 's/.*"([^"]*)".*/\1/')
+
+set_hash() {
+	sed -i -E "s|$LINE_RE|\1vendorHash = \"$1\";|" "$FLAKE"
+}
+
+backup=$(mktemp)
+cp "$FLAKE" "$backup"
+finished=0
+# One EXIT trap restores the flake unless the update finished. A signal only
+# exits, so the restore runs exactly once.
+# shellcheck disable=SC2317 # Called through the EXIT trap.
+cleanup() {
+	if [ "$finished" != 1 ]; then cp "$backup" "$FLAKE"; fi
+	rm -f "$backup"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+set_hash "$FAKE"
+log=$(nix build --no-link "$ATTR" 2>&1 || true)
+got=$(printf '%s\n' "$log" | sed -nE 's/^ *got: *(sha256-[A-Za-z0-9+/=]+)$/\1/p' | tail -n 1)
+if [ -z "$got" ]; then
+	printf '%s\n' "$log" >&2
+	echo "could not read the module hash from the nix build output" >&2
+	exit 2
+fi
+
+set_hash "$got"
+finished=1
+
+if [ "$got" = "$current" ]; then
+	[ "$quiet" = 1 ] || echo "vendorHash unchanged: $got"
+	exit 0
+fi
+echo "vendorHash: $current -> $got"
+echo "flake.nix changed: stage it and commit again" >&2
+exit 1

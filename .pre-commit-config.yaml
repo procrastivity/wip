@@ -26,6 +26,13 @@ repos:
 
   - repo: local
     hooks:
+      - id: vendor-hash
+        name: update Nix vendor hash
+        entry: contrib/update-vendor-hash --quiet
+        language: system
+        files: '^go\.(mod|sum)$'
+        pass_filenames: false
+
       - id: gofumpt
         name: gofumpt -l
         entry: contrib/check-gofumpt
