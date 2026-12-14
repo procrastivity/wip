@@ -42,8 +42,9 @@ branch or PR closes its gap.
   `"^v[0-9]+\\.[0-9]+\\.[0-9]+$"`.
 - wip has the old stable kit: `contrib/stable-flake.nix.in` and no
   `contrib/lib/binary-flake.sh`. It lacks the forge overrides, the
-  `--assets-dir` dry run, and the stale-branch refusal. The matching
-  tag cleanup in `contrib/release` comes with `release-run-watch`.
+  `--assets-dir` dry run, and the retried downloads. The stale-branch
+  refusal and the tag cleanup belong to `contrib/release`, so they come
+  with `release-run-watch`.
 - `contrib/promote-stable:225` probes readiness with HEAD
   (`curl -fsSLI`). `contrib/promote-stable:253` and `:279` download with
   plain `curl -fsSL` and no retry window. Port the GET probe and
