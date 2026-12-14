@@ -149,6 +149,60 @@ edits, another origin's progress, and observations already stale when the child
 was written remain conflicts. Missing correspondence stays pending; unsupported
 content and policy conflicts cannot be forced through.
 
+### A delayed start does not override another publisher's cancellation
+
+BDS-337 retains the existing conflict when a delayed child's ancestor
+observation predates an independently published Matter cancellation. The
+same-publisher exception in BDS-336 does not establish ordering across
+publishers or source Repos. A mapped predecessor proves which history the
+cancellation observed; it does not prove that the other publisher authorized
+the delayed child. Sorting their event IDs or timestamps cannot supply that
+proof. No evaluator relaxation or automatic resolution is needed for this case.
+
+For the historical `daemon-operation-parity-continuation/step-04` incident:
+
+| Evidence | Original identity |
+| --- | --- |
+| Matter | `01M49F92K2656DXSV5SSXWMEPT` |
+| Child start | `01M4VE7GKVQQ488NNPXE1S6EYK` |
+| Child publisher | `477acf29-682b-438e-b4d5-0324e66dce13` |
+| Child source Repo | `01KYTK9YMZVCHR3MJS9RKTGYRT` |
+| Observed Matter event | `01M4VE7GJCV3JYZS6FNC1CZWC0` |
+| Cancellation | `01M90PX3R0AVMC5PEA2A2ZM0TG` |
+| Cancellation publisher | `eab84881-85f3-4550-9b49-91db66d51030` |
+| Cancellation source Repo | `01M90PKBJ5WD6JACMT7EF80QM5` |
+| Accepted cancellation effect | `01M9QVV8AES74YK5YDE48FJRVT` |
+
+The intended outcome is **retain-conflict** for that start, with its 33
+dependent groups still pending: one workplan, 31 findings and one finish.
+The Matter stays Canceled and the affected child stays Planned. Those waiting
+groups acquire no local effects or content; they are not silently discarded,
+acknowledged, marked integrated or reissued under new identities. This policy
+does not cancel descendants automatically or prohibit a different child command
+that actually observed the accepted cancellation. It governs the retained
+delayed observation, not all work beneath a Canceled Matter.
+
+The December 14 disposable check used a copy of the pre-upgrade backup
+(`ef9f154b1fd602d6b9523c95e79671dbd685e80962c4a118b7d8dd2944786e15`),
+on main including PR #107. It matched all 34 original decision/source objects
+against the retained December 13 evidence before rechecking them twice through
+the built CLI. Opening this older backup first ran main's ordinary migrations
+(schema versions, store metadata, event-type registry and worktree projection);
+that step preserved events, sources, mappings, decisions and node state. After
+that open-time baseline, both recheck passes left all 52 logical tables
+identical, including raw source strings, source-to-effect mappings, decisions,
+cancellation payload, events, acknowledgments and cursors. This is retained-input
+evaluation on a copied receiver, not historical delivery reconstruction or a
+fresh live count. No live sync, recheck, acknowledgment or repair ran.
+
+`TestSharedStoreDelayedStartAgainstCrossPublisherCancellation` creates
+independent child and cancellation histories on disposable stores and checks
+both cross-publisher ID orderings, including a same-publisher ancestor finding
+before the independent cancellation. It checks the start plus all 33 waits,
+unchanged sources and effects on redelivery and repeat recheck, preserved
+cancellation correspondence, and Planned descendants after projection rebuild.
+The existing same-publisher recovery tests remain the positive control.
+
 `ExperimentDecisionHistory` records changed outcomes or relevant evidence only:
 the prior disposition, complete new decision/reason, native subject-event and
 ancestor mapping references, and evaluation time. Clock changes and unchanged

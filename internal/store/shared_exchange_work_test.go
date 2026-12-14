@@ -1100,3 +1100,93 @@ func TestSharedStoreStartBeforeLaterAncestorProgress(t *testing.T) {
 		})
 	}
 }
+
+// BDS-337 is not the same-publisher delayed-progress exception. An
+// independently canceled Matter must not acquire a delayed child history,
+// even when that child's source clock sorts after the cancellation.
+func TestSharedStoreDelayedStartAgainstCrossPublisherCancellation(t *testing.T) {
+	for _, scenario := range []string{"cancel-id-before-start", "findings-then-cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			p := newLabPair(t)
+			at := followTimeline(t, p.hybrid, p.fluke)
+			labImportBound(t, p.fluke, labStart(t, p, p.hybrid, "Hybrid", "shared/stage"), p.repo, "integrated")
+			path := p.fluke.Path()
+			if err := p.fluke.Close(); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			receiverPath := filepath.Join(t.TempDir(), "receiver.db")
+			if err := os.WriteFile(receiverPath, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			p.fluke = labOpen(t, path)
+			receiver := labOpen(t, receiverPath)
+			childTime, cancelTime := at("2026-12-01T12:00:00Z"), at("2026-12-01T11:00:00Z")
+			p.hybrid = followClock(t, p.hybrid, &childTime)
+			p.fluke = followClock(t, p.fluke, &cancelTime)
+			start := labStart(t, p, p.hybrid, "Hybrid", "shared/step-01")
+			sources := []store.ExperimentSource{start}
+			sources = append(sources, labExportAfter(t, p.hybrid, "Hybrid", p.step1, store.TypeContentCreated, func() error {
+				_, err := writesurface.WriteOnce(labCtx, p.hybrid, store.ActorHuman, p.repo, p.step1, store.KindWorkplan, []byte("delayed workplan"))
+				return err
+			}))
+			for i := range 31 {
+				sources = append(sources, labExportAfter(t, p.hybrid, "Hybrid", p.step1, store.TypeContentAppended, func() error {
+					_, err := writesurface.AppendFinding(labCtx, p.hybrid, store.ActorHuman, p.repo, "shared/step-01", []byte(fmt.Sprintf("delayed finding %d", i)))
+					return err
+				}))
+			}
+			sources = append(sources, labExportAfter(t, p.hybrid, "Hybrid", p.step1, store.TypeStepFinished, labVerbFinish(p.hybrid, p.repo, "shared/step-01")))
+			if scenario == "findings-then-cancel" {
+				finding := labExportAfter(t, p.hybrid, "Hybrid", p.matter, store.TypeContentAppended, func() error {
+					_, err := writesurface.AppendFinding(labCtx, p.hybrid, store.ActorHuman, p.repo, "shared", []byte("later ancestor finding"))
+					return err
+				})
+				labImportBound(t, p.fluke, finding, p.repo, "integrated")
+				labImportBound(t, receiver, finding, p.repo, "integrated")
+				cancelTime = at("2026-12-01T13:00:00Z")
+			}
+			cancel := labExportAfter(t, p.fluke, "Fluke", p.matter, store.TypeMatterCanceled, labVerbCancel(p.fluke, p.repo, "shared", "abandoned independent initiative"))
+			if (cancel.Actions[0].Event.Correlation < start.Actions[0].Event.Correlation) != (scenario == "cancel-id-before-start") {
+				t.Fatal("fixture must exercise both cross-publisher ID orderings")
+			}
+			cancellation := labImportBound(t, receiver, cancel, p.repo, "integrated")
+			before := labEvents(t, receiver)
+			var decisions []store.ExperimentDecision
+			for i, source := range sources {
+				want := "pending"
+				if i == 0 {
+					want = "conflict"
+				}
+				decisions = append(decisions, labImportBound(t, receiver, source, p.repo, want))
+			}
+			if decisions[0].Reason != "ancestor history differs from source observation" {
+				t.Fatalf("unexpected start conflict: %+v", decisions[0])
+			}
+			for range 2 {
+				for i, source := range sources {
+					got, err := receiver.ExperimentRecheckBound(labCtx, p.repo, source.Actions[0].Event.ID)
+					if err != nil || !reflect.DeepEqual(got, decisions[i]) {
+						t.Fatalf("recheck changed retained decision %d: %+v %v", i, got, err)
+					}
+					if got := labImportBound(t, receiver, source, p.repo, decisions[i].Disposition); !reflect.DeepEqual(got, decisions[i]) {
+						t.Fatalf("redelivery changed retained decision %d", i)
+					}
+				}
+			}
+			if got := labImportBound(t, receiver, cancel, p.repo, "integrated"); !reflect.DeepEqual(got, cancellation) {
+				t.Fatal("delayed history changed cancellation correspondence")
+			}
+			if !reflect.DeepEqual(before, labEvents(t, receiver)) {
+				t.Fatal("retained conflict or waits wrote native effects")
+			}
+			labRebuild(t, receiver)
+			labState(t, receiver, p.matter, store.Canceled)
+			labState(t, receiver, p.step1, store.Planned)
+			labState(t, receiver, p.step2, store.Planned)
+		})
+	}
+}
