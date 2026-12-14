@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -417,6 +418,20 @@ func TestStateDeliveryImplementsTheLeaseMatrix(t *testing.T) {
 			})
 			if err != nil || result.Outcome != test.want || result.Lease != test.wantLease {
 				t.Fatalf("result = %+v, err = %v; want %s lease %q", result, err, test.want, test.wantLease)
+			}
+			if test.want == tracker.LeaseMismatch {
+				desiredType, _ := workflowType(test.disposition)
+				for _, detail := range []string{"expected", "target workflow type " + fmt.Sprintf("%q", desiredType), "observed workflow state " + fmt.Sprintf("%q", test.observed.Name), fmt.Sprintf("%q", test.observedAt)} {
+					if !strings.Contains(result.Reason, detail) {
+						t.Fatalf("mismatch reason %q lacks %q", result.Reason, detail)
+					}
+				}
+				if test.lease != "" && !strings.Contains(result.Reason, fmt.Sprintf("expected nonterminal workflow state at updatedAt %q", test.lease)) {
+					t.Fatalf("mismatch reason lacks expected lease: %q", result.Reason)
+				}
+				if test.lease == "" && test.disposition == store.TrackerCompleted && !strings.Contains(result.Reason, `expected workflow type "started" (no prior lease)`) {
+					t.Fatalf("mismatch reason lacks expected prerequisite: %q", result.Reason)
+				}
 			}
 			wrote := len(operations) == 3 && operations[2] == "UpdateIssueState"
 			if wrote != test.wantWrite {

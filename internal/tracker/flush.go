@@ -113,7 +113,20 @@ func Flush(ctx context.Context, s *store.Store, actor store.Actor, repo string, 
 	for _, candidates := range groups {
 		newest := candidates[len(candidates)-1]
 		selected[newest.entry.ID] = true
+		// Without a prior lease, a terminal transition may depend on first
+		// establishing active state. Keep the latest approved prerequisite.
+		if newest.disposition != store.TrackerActive && newest.entry.Lease == "" {
+			for i := len(candidates) - 2; i >= 0; i-- {
+				if candidates[i].disposition == store.TrackerActive {
+					selected[candidates[i].entry.ID] = true
+					break
+				}
+			}
+		}
 		for _, candidate := range candidates[:len(candidates)-1] {
+			if selected[candidate.entry.ID] {
+				continue
+			}
 			reason := "superseded by newer approved state entry " + newest.entry.ID
 			if err := writesurface.WithholdOutbox(ctx, s, actor, repo, candidate.entry.ID, reason, false, store.CauseSuperseded); err != nil {
 				return report, err
@@ -125,6 +138,13 @@ func Flush(ctx context.Context, s *store.Store, actor store.Actor, repo string, 
 	for _, entry := range entries {
 		if !selected[entry.ID] {
 			continue
+		}
+		if entry.Kind == "state" {
+			// An earlier delivery in this flush may have established a lease.
+			entry, err = s.OutboxEntry(ctx, repo, entry.ID)
+			if err != nil {
+				return report, err
+			}
 		}
 		result, callErr := seam.Deliver(ctx, entry)
 		if callErr != nil {

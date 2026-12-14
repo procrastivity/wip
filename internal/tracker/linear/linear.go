@@ -541,14 +541,14 @@ func (a *Adapter) state(ctx context.Context, entry store.OutboxEntry) (tracker.R
 		behindActive := desiredType == "started" && isBacklogType(observed.State.Type)
 		activeToTerminal := (desiredType == "completed" || desiredType == "canceled") && observed.State.Type == "started"
 		if !behindActive && !activeToTerminal {
-			return leaseMismatch(observed), nil
+			return leaseMismatch(observed, desiredType, entry.Lease), nil
 		}
 	} else {
 		if desiredType == "started" && observed.State.Type == "completed" {
 			return tracker.Result{Outcome: tracker.Converged, Lease: observed.UpdatedAt}, nil
 		}
 		if isTerminalType(observed.State.Type) || entry.Lease != observed.UpdatedAt {
-			return leaseMismatch(observed), nil
+			return leaseMismatch(observed, desiredType, entry.Lease), nil
 		}
 	}
 	target, err := a.selectWorkflowState(ctx, desiredType)
@@ -585,11 +585,18 @@ func isTerminalType(stateType string) bool {
 	return !isBacklogType(stateType) && stateType != "started"
 }
 
-func leaseMismatch(observed issue) tracker.Result {
+func leaseMismatch(observed issue, desiredType, lease string) tracker.Result {
+	expected := fmt.Sprintf("nonterminal workflow state at updatedAt %q", lease)
+	if lease == "" {
+		expected = "workflow type \"started\" (no prior lease)"
+		if desiredType == "started" {
+			expected = "backlog-like workflow type (triage, backlog, unstarted; no prior lease)"
+		}
+	}
 	return tracker.Result{
 		Outcome: tracker.LeaseMismatch,
-		Reason: fmt.Sprintf("linear tracker: lease mismatch: observed workflow state %q of type %q at updatedAt %q",
-			observed.State.Name, observed.State.Type, observed.UpdatedAt),
+		Reason: fmt.Sprintf("linear tracker: lease mismatch: expected %s before target workflow type %q; observed workflow state %q of type %q at updatedAt %q",
+			expected, desiredType, observed.State.Name, observed.State.Type, observed.UpdatedAt),
 	}
 }
 
