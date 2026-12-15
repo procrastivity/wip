@@ -109,6 +109,15 @@ macOS arm64), so Nix compiles nothing. `contrib/promote-stable` writes
 them after each release. The `vX.Y.Z` tags build from source, and
 `github:procrastivity/wip/main` builds unreleased work.
 
+To follow `main` between releases, install the newest unstable build (a
+prebuilt binary, not a release):
+`nix profile install 'github:procrastivity/wip?ref=unstable'`. Only the
+newest 10 unstable builds stay downloadable, so pin `stable` or a
+`bin-vX.Y.Z` tag when a pin must last. Unstable builds run daily, after
+each successful release, and by hand from the Unstable workflow in the
+Actions tab. They build current `main` only when it changed since the last
+unstable build.
+
 ## Register a Cloud account
 
 From a checkout containing the helper, use Python 3 and curl in your WSL/Ubuntu
