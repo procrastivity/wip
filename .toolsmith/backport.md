@@ -26,20 +26,20 @@ T45). That text does not apply to wip's tree targets.
 
 Nothing below is urgent. Each item names its clause or T-row, so a
 session can pick one up alone. Items 1 to 14 keep their old meaning in
-older notes. Items 15 to 22 are open gaps found on 2026-12-14. Items 23 to
-26 are in flight. Item 27 is new. Each item starts with a `Status:` line,
+older notes. Items 15 to 22 are gaps found on 2026-12-14. Items 16 and
+19 landed on 2026-12-15 with items 23 to 26, and the others are open.
+Item 27 is new. Each item starts with a `Status:` line,
 as toolsmith's T49 asks.
 
 ---
 
-## In flight
+## Landed 2026-12-15
 
-Each of these gaps has a Matter. Do the work in the Matter, not from
-this list. The detail below describes `main` at `8516039`. Each item turns
-`landed` when its PR merges.
+Each of these gaps had a Matter, and each PR merged on 2026-12-15. The
+detail below describes `main` at `8516039`, before the merges.
 
 **23. Stable kit refresh and the cliff tag anchor (C6.2, T39).**
-Status: open
+Status: landed 6849720
 
 Matter `stable-kit-refresh`, branch `matter/stable-kit-refresh`, PR #117.
 This item has no backlog entry.
@@ -61,7 +61,7 @@ This item has no backlog entry.
   `contrib/lib/binary-flake.sh`.
 
 **24. Unstable track (T41, T47).**
-Status: open; backlog 01M9V1VF0719JNM36NV20GN5CM
+Status: landed 26e7aa1; backlog 01M9V1VF0719JNM36NV20GN5CM
 
 Matter `unstable-track`, PR #118, stacked on `stable-kit-refresh` (PR
 #117). wip has no `contrib/publish-unstable` and no
@@ -70,7 +70,7 @@ Matter `unstable-track`, PR #118, stacked on `stable-kit-refresh` (PR
 `Makefile` (item 16).
 
 **25. Release-run watch (T46).**
-Status: open; backlog 01M9V1VF7SR8JKV4EG2866T957
+Status: landed a1124b0; backlog 01M9V1VF7SR8JKV4EG2866T957
 
 Matter `release-run-watch`, PR #119, stacked on `unstable-track` (PR
 #118). It ports the skeleton's `contrib/release`, so it also
@@ -80,12 +80,34 @@ push, `contrib/release` prints the Actions URL and calls
 failed `release.yml` shows only when the 30-minute asset poll times out.
 
 **26. Scripted vendorHash re-pin (T44).**
-Status: open; backlog 01M9K6DCSST82TS6WG90Y5J1HV
+Status: landed 990f792; backlog 01M9K6DCSST82TS6WG90Y5J1HV
 
 Matter `vendor-hash-script`, PR #115.
 `flake.nix:28` pins `vendorHash` by hand, and there is no
 `contrib/update-vendor-hash`. The PR adds the script, `make deps` and
 the `vendor-hash` hook.
+
+**16. `git describe` uses the loose form (C6.2, T42).**
+Status: landed a1124b0
+
+`Makefile:7` runs `git describe --tags --match 'v[0-9]*' --always --dirty`.
+`contrib/release:78` runs the same loose `--match`. An rc tag
+(`v1.2.3-rc1`) or a two-part tag (`v1.2`) can reach the stamp. With
+`--always`, an untagged build stamps a bare sha. Use
+`--match 'v[0-9]*.[0-9]*.[0-9]*' --exclude 'v*[!0-9.]*'` with no
+`--always` in each file that runs `git describe`. Then the stamp is `dev`
+when there is no tag. The checker accepts both forms, so it reports
+nothing here. `unstable-track` fixed the `Makefile` (`26e7aa1`), and
+`release-run-watch` fixed `contrib/release` (`a1124b0`).
+
+**19. `contrib/release` picks a first tag silently.**
+Status: landed a1124b0
+
+With no release tag, `CURRENT` is empty (`contrib/release:78`), and
+`--patch` picks `v0.0.1`. The skeleton's driver refuses and names the
+explicit form (`contrib/release v0.0.0`). wip has release tags, so this
+bites only in a clone without its tags. `release-run-watch` ported the
+skeleton driver, which has the refusal.
 
 ---
 
@@ -113,24 +135,11 @@ a `docs/<matter>/decisions.md`. Then add `contractReconciledMinor` with
 the minor you read, and update the manifest and digest assertions that
 pin the output. Do not set the integer before the review record exists.
 
-**16. `git describe` uses the loose form (C6.2, T42).**
-Status: open
-
-`Makefile:7` runs `git describe --tags --match 'v[0-9]*' --always --dirty`.
-`contrib/release:78` runs the same loose `--match`. An rc tag
-(`v1.2.3-rc1`) or a two-part tag (`v1.2`) can reach the stamp. With
-`--always`, an untagged build stamps a bare sha. Use
-`--match 'v[0-9]*.[0-9]*.[0-9]*' --exclude 'v*[!0-9.]*'` with no
-`--always` in each file that runs `git describe`. Then the stamp is `dev`
-when there is no tag. The checker accepts both forms, so it reports
-nothing here. In flight: `unstable-track` changes the `Makefile`, and
-`release-run-watch` changes `contrib/release`.
-
 **17. `release.yml` triggers on `v[0-9]*` (C6.4).**
 Status: open
 
 `.github/workflows/release.yml:12` has `tags: ['v[0-9]*']`. A
-hand-pushed `v1.2.3-rc1` then publishes a release. After item 16 lands,
+hand-pushed `v1.2.3-rc1` then publishes a release. Since item 16 landed,
 the binaries of that release also stamp an earlier version. Use
 `tags: ['v[0-9]+.[0-9]+.[0-9]+']`, as the skeleton does.
 
@@ -143,15 +152,6 @@ No `DeterminateSystems/nix-installer-action` step sets
 `.github/workflows/release.yml:29` and
 `.github/workflows/sync-integration.yml:84`. The post-job upload can time
 out and fail a job whose real work passed. Add the input to each step.
-
-**19. `contrib/release` picks a first tag silently.**
-Status: open
-
-With no release tag, `CURRENT` is empty (`contrib/release:78`), and
-`--patch` picks `v0.0.1`. The skeleton's driver refuses and names the
-explicit form (`contrib/release v0.0.0`). wip has release tags, so this
-bites only in a clone without its tags. Low priority. In flight:
-`release-run-watch` ports the skeleton driver, which has the refusal.
 
 **20. `sync-integration.yml` pulls `postgres:17` by tag (C6.5, T43).**
 Status: open
@@ -194,8 +194,8 @@ passes them to `promote-stable` as `--remote` and `--default-branch`.
 diff touches `assets/_forge/github/contrib/release`,
 `assets/_forge/github/contrib/publish-unstable` and
 `assets/_skeleton/contrib/promote-stable` in the toolsmith repository.
-After PRs #117 to #119 merge, re-render those three files from toolsmith
-`main`. Keep wip's one `--no-follow-tags` comment in `contrib/release`.
+PRs #117 to #119 merged on 2026-12-15. Re-render those three files from
+toolsmith `main`. Keep wip's one `--no-follow-tags` comment in `contrib/release`.
 Three upstream notes from the reviews belong to toolsmith, not wip. The
 explicit `contrib/release vX.Y.Z` form has no ordering or already-on-origin
 check, the unstable success text claims a build even when the change gate
