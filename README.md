@@ -115,8 +115,9 @@ prebuilt binary, not a release):
 newest 10 unstable builds stay downloadable, so pin `stable` or a
 `bin-vX.Y.Z` tag when a pin must last. Unstable builds run daily, after
 each successful release, and by hand from the Unstable workflow in the
-Actions tab. They build current `main` only when it changed since the last
-unstable build.
+Actions tab or with `contrib/release --unstable` (which watches the run;
+`--force-unstable` builds even when `main` did not change). They build
+current `main` only when it changed since the last unstable build.
 
 ## Register a Cloud account
 
@@ -207,8 +208,12 @@ state are the recovery anchors. If dogfooding needs a legacy WIP store, create a
 fresh orb-local store; never import, mount, copy, or route to a live store from
 another machine.
 
-Version stamps come from release tags (`git describe --match 'v[0-9]*'`);
+Version stamps come from `vX.Y.Z` release tags (the Makefile's `git describe` pair);
 pushing an annotated `vX.Y.Z` tag is the only human release action.
+`contrib/release --major|--minor|--patch|vX.Y.Z` cuts it: it runs the gate,
+pushes the tag, then watches the release run with `gh` and stops at once if
+the run fails. `--no-watch` skips the watch and polls the release assets
+instead (the script does the same when `gh` is missing or not logged in).
 CHANGELOG.md is generated per release, never committed.
 
 ## Design of record
