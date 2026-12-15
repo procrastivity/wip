@@ -6,38 +6,339 @@
 # the GitHub release.
 #
 # The notes travel in the tag and in the release body CI regenerates,
-# never in a committed CHANGELOG.md: nothing in the repo can disagree
-# with the tag it was built from. The tag sits on an ordinary commit;
-# this script creates no commit of its own.
+# never in a committed CHANGELOG.md (C6.3): nothing in the repo can
+# disagree with the tag it was built from. The tag sits on an ordinary
+# commit; this script creates no commit of its own.
 #
-# A release from main then runs contrib/promote-stable. It waits until CI
-# has published the release binaries, then writes a generated flake that
-# installs them, tags it `bin-vX.Y.Z`, and moves the `stable` branch to it,
-# so a nix install of the release or of stable downloads the release
-# binary and compiles nothing.
+# `contrib/release --unstable` (or --force-unstable, each with an optional
+# --keep N) instead starts the unstable track's workflow for origin/main and
+# releases nothing.
+#
+# Both paths then watch the CI run with gh (gh run watch), unless
+# --no-watch is given or gh cannot find or watch the run. A run that fails
+# stops the script at once. A release from main then runs
+# contrib/promote-stable. It waits until CI has published the release
+# binaries, then writes a generated flake that installs them, tags it
+# `bin-vX.Y.Z`, and moves the `stable` branch to it, so a nix install of the
+# release or of stable downloads the release binary and compiles nothing.
 set -Eeuo pipefail
 
 DIR=$(cd "$(dirname "${0}")" && pwd)
 PROJECT_ROOT=$(cd "$DIR/.." && pwd)
 cd "$PROJECT_ROOT"
 
+# Project-specific value. DIST must match the Makefile's default.
+DIST=${DIST:-dist}
+
 usage() {
-	echo "Usage: contrib/release --major | --minor | --patch | vX.Y.Z"
+	echo "Usage: contrib/release [--no-watch] --major | --minor | --patch | vX.Y.Z"
+	echo "       contrib/release [--no-watch] --unstable | --force-unstable [--keep N]"
 	echo
-	echo "Runs make check, generates the release notes with git-cliff,"
+	echo "The first release must use the explicit form (contrib/release v0.0.0):"
+	echo "--major, --minor and --patch bump the latest release tag, and refuse"
+	echo "to run when there is none. The explicit form must match"
+	echo "^v[0-9]+\\.[0-9]+\\.[0-9]+\$."
+	echo
+	echo "Runs pre-commit, make check and make race, generates the release notes with git-cliff,"
 	echo "tags the current commit with the notes as the annotated tag"
 	echo "message, and pushes the branch and the tag (CI publishes the"
-	echo "release from the tag push). A release from main then waits for"
-	echo "the release binaries, tags their nix flake bin-vX.Y.Z, and moves"
-	echo "the stable branch to it."
-	exit 1
+	echo "release from the tag push). The script then watches the release run"
+	echo "with gh; a failed run stops it at once. A release from main then"
+	echo "waits for the release binaries, tags their nix flake bin-vX.Y.Z,"
+	echo "and moves the stable branch to it."
+	echo
+	echo "--unstable starts the unstable track workflow on GitHub for origin's"
+	echo "main (gh workflow run unstable.yml); --force-unstable builds even when"
+	echo "unstable already has that commit. --keep N keeps the newest N unstable"
+	echo "builds (default 10); a low N prunes older builds at once. Neither"
+	echo "flag tags or pushes anything. The script watches that run too."
+	echo
+	echo "--no-watch skips the watch: a release goes straight to the asset"
+	echo "poll, and --unstable starts the workflow and exits. The script does"
+	echo "the same when gh is missing, not logged in, or cannot find the run."
+	echo "Ctrl-C stops the watch, not the run."
+	exit "${1:-1}"
 }
+
+# web_url URL — print the origin URL as a credential-free https web URL, or
+# nothing when it is not a remote the script can read (a local path, say).
+# Display text only; handles scp, ssh:// (port dropped), and http(s) forms.
+web_url() {
+	local url
+	url=$(sed -E \
+		-e 's|/+$||' -e 's/\.git$//' -e 's|/+$||' \
+		-e 's|^ssh://([^@/]*@)?([^/:]+)(:[0-9]+)?/|https://\2/|' \
+		-e 's|^https?://([^@/]*@)?|https://|' \
+		-e 's|^([^@/:]+@)?([^/:]+):([^/].*)$|https://\2/\3|' <<<"$1")
+	if [[ "$url" =~ ^https://[^/]+/.+ ]]; then
+		printf '%s\n' "$url"
+	fi
+}
+
+# --- Watching the CI run (shared with the other forge's copy) ---
+#
+# After a start or a push the script looks the CI run up, prints where it is,
+# and waits for it, so a failure shows at once and not when a poll times out.
+# Every step is best effort: when the CLI is missing, not logged in, or
+# cannot find or watch the run, the script does what it did before it watched.
+# The RELEASE_* variables are knobs for the script's tests.
+WATCH=1
+LOOKUP_TRIES=${RELEASE_LOOKUP_TRIES:-12}
+LOOKUP_DELAY=${RELEASE_LOOKUP_DELAY:-5}
+PROMOTE_WAIT_AFTER_CI=${RELEASE_PROMOTE_WAIT:-120}
+RUN_ID=""
+RUN_URL=""
+INTERRUPT_HINT=""
+# The id of the newest run that existed before this script started its own;
+# a lookup accepts only a run with a greater id, so it never picks up an
+# older run of the same commit (a re-cut tag) or an earlier run of the same
+# kind. An id does not depend on the clocks of this machine and the forge.
+FLOOR=""
+
+# take_floor COMMAND [ARG...] — set FLOOR from COMMAND, which prints the id
+# of the newest run, or nothing when there is none. Leaves FLOOR empty (so
+# lookup_run finds nothing) when COMMAND fails or prints anything else.
+take_floor() {
+	local out
+	FLOOR=""
+	out=$("$@" 2>/dev/null) || return 1
+	[[ -n "$out" ]] || out=0
+	[[ "$out" =~ ^[0-9]+$ ]] || return 1
+	FLOOR="$out"
+}
+
+# lookup_run COMMAND [ARG...] — run COMMAND, which prints "ID URL" for the
+# run or nothing, until it prints a run. A COMMAND that fails (not logged in,
+# no network) ends the lookup at once; an empty answer is retried, because a
+# run appears a few seconds after the push. Without a FLOOR there is nothing
+# to tell this script's run from an older one, so it finds nothing. Sets
+# RUN_ID and RUN_URL.
+lookup_run() {
+	local tries=1 out
+	[[ -n "$FLOOR" ]] || return 1
+	while :; do
+		out=$("$@" 2>/dev/null) || return 1
+		if [[ "$out" =~ ^([0-9]+)[[:space:]]+(https?://[^[:space:]]+)$ ]]; then
+			RUN_ID="${BASH_REMATCH[1]}"
+			RUN_URL="${BASH_REMATCH[2]}"
+			return 0
+		fi
+		((tries < LOOKUP_TRIES)) || return 1
+		tries=$((tries + 1))
+		sleep "$LOOKUP_DELAY"
+	done
+}
+
+# fmt_elapsed SECONDS — 45s, or 3m12s.
+fmt_elapsed() {
+	if (($1 >= 60)); then
+		printf '%dm%02ds' "$(($1 / 60))" "$(($1 % 60))"
+	else
+		printf '%ds' "$1"
+	fi
+}
+
+on_interrupt() {
+	echo
+	echo "Stopped watching. The run keeps going."
+	[[ -z "$INTERRUPT_HINT" ]] || printf '%s\n' "$INTERRUPT_HINT"
+	exit 130
+}
+
+# watch_run ID — forge_watch. Returns 0 when the run passed, 1 when it
+# failed, 2 when the watch could not tell. Callers arm the Ctrl-C message
+# (trap on_interrupt INT) before the run lookup, which can take a minute.
+watch_run() {
+	local rc=0
+	forge_watch "$1" || rc=$?
+	trap - INT
+	return "$rc"
+}
+
+# --- Watching the CI run (this forge) ---
+
+CLI=gh
+RELEASE_RUN=release.yml
+
+# release_block_title TAG — the heading of the release run's block.
+release_block_title() {
+	echo "Release run (release.yml on $1)"
+}
+
+# forge_newest_tag_run, forge_newest_unstable_run — the id of the newest
+# release.yml or unstable.yml run now, or nothing (see take_floor).
+forge_newest_tag_run() {
+	gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+}
+
+forge_newest_unstable_run() {
+	gh run list --workflow unstable.yml --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+}
+
+# forge_lookup_tag SHA TAG — the release run for the tag push: a push event
+# whose branch is the tag name, on the tag's commit, newer than FLOOR.
+forge_lookup_tag() {
+	gh run list --workflow release.yml --event push --branch "$2" --commit "$1" --limit 5 \
+		--json databaseId,url \
+		--jq "[.[] | select(.databaseId > ${FLOOR})] | .[0] | select(. != null) | \"\(.databaseId) \(.url)\""
+}
+
+# forge_lookup_unstable — the newest unstable.yml dispatch run on main that
+# is newer than FLOOR, for when gh workflow run printed no URL.
+forge_lookup_unstable() {
+	gh run list --workflow unstable.yml --event workflow_dispatch --branch main --limit 5 \
+		--json databaseId,url \
+		--jq "[.[] | select(.databaseId > ${FLOOR})] | .[0] | select(. != null) | \"\(.databaseId) \(.url)\""
+}
+
+# forge_watch ID — wait for the run. Returns 0 when it passed, 1 when it
+# failed, 2 when the watch could not tell. gh run watch exits non-zero both
+# for a failed run and when it cannot watch (a fine-grained token has no
+# checks:read; the network drops), so a non-zero exit asks the run itself.
+forge_watch() {
+	local rc=0 state
+	gh run watch "$1" --exit-status --compact --interval 15 || rc=$?
+	((rc != 0)) || return 0
+	state=$(gh run view "$1" --json status,conclusion --jq '.status + " " + .conclusion' 2>/dev/null) || return 2
+	case "$state" in
+	"completed success") return 0 ;;
+	completed*) return 1 ;;
+	*) return 2 ;;
+	esac
+}
+
+# print_run_block TITLE REF — where the run is, on the web and in the CLI.
+print_run_block() {
+	echo
+	echo "$1:"
+	echo "  web: ${RUN_URL}"
+	echo "  cli: ${CLI} run watch ${RUN_ID}"
+}
+
+# print_run_failure — the lines that follow a failed run's error message.
+print_run_failure() {
+	echo "  web: ${RUN_URL}" >&2
+	echo "  log: ${CLI} run view ${RUN_ID} --log-failed" >&2
+}
+
+# --- The unstable track: start its workflow, watch it, and stop ---
+#
+# CI builds origin/main, not this tree, and publishes nothing from here, so
+# none of the release steps below apply.
+ARGS=()
+for arg in "$@"; do
+	if [[ "$arg" == --no-watch ]]; then
+		WATCH=0
+	else
+		ARGS+=("$arg")
+	fi
+done
+set -- "${ARGS[@]+"${ARGS[@]}"}"
+
+case "${1:-}" in
+--unstable | --force-unstable)
+	MODE="$1"
+	shift
+	KEEP=""
+	case "${1:-}" in
+	"") ;;
+	--keep)
+		(($# == 2)) || usage
+		KEEP="$2"
+		[[ "$KEEP" =~ ^[1-9][0-9]*$ ]] || {
+			echo "error: --keep needs a positive integer, not '${KEEP}'" >&2
+			exit 1
+		}
+		;;
+	*) usage ;;
+	esac
+	command -v gh >/dev/null || {
+		echo "error: 'gh' not found on PATH" >&2
+		exit 1
+	}
+	git fetch -q --no-tags origin "+refs/heads/main:refs/remotes/origin/main" || {
+		echo "error: could not fetch origin/main" >&2
+		exit 1
+	}
+	if git rev-parse -q --verify refs/heads/main >/dev/null &&
+		[[ "$(git rev-list --count refs/remotes/origin/main..refs/heads/main)" -gt 0 ]]; then
+		echo "warning: local main is ahead of origin/main; the workflow builds origin/main, not this tree" >&2
+	fi
+	# Display text only: turn origin into a web URL, or print a generic hint.
+	WEB_URL=$(web_url "$(git remote get-url origin 2>/dev/null || true)")
+	RUN_ARGS=(--ref main)
+	[[ "$MODE" != --force-unstable ]] || RUN_ARGS+=(-f force=true)
+	[[ -z "$KEEP" ]] || RUN_ARGS+=(-f "keep=${KEEP}")
+	if [[ -n "$WEB_URL" ]]; then
+		INTERRUPT_HINT="  ${WEB_URL}/actions/workflows/unstable.yml"
+	else
+		INTERRUPT_HINT="  (the Actions tab of origin's repository on GitHub)"
+	fi
+	if ((WATCH)); then
+		take_floor forge_newest_unstable_run || true
+	fi
+	# Not a terminal, so gh prints only the run's URL (and nothing at all when
+	# the API returns no run details); the hint lines it prints on a terminal
+	# stay hidden.
+	DISPATCH_OUT=$(gh workflow run unstable.yml "${RUN_ARGS[@]}")
+	UNSTABLE_SHA=$(git rev-parse --short=7 refs/remotes/origin/main)
+	if ((WATCH)); then
+		# From here a run exists, so Ctrl-C can say it keeps going.
+		trap on_interrupt INT
+		if [[ "$DISPATCH_OUT" =~ (https?://[^[:space:]]*/actions/runs/([0-9]+)) ]]; then
+			RUN_URL="${BASH_REMATCH[1]}"
+			RUN_ID="${BASH_REMATCH[2]}"
+		else
+			lookup_run forge_lookup_unstable || RUN_ID=""
+		fi
+		if [[ -n "$RUN_ID" ]]; then
+			echo "Started the unstable workflow for origin/main (${UNSTABLE_SHA})."
+			print_run_block "Unstable run (unstable.yml on main)" main
+			echo
+			echo "Watching the unstable run. Ctrl-C stops the watch, not the run."
+			INTERRUPT_HINT="  ${RUN_URL}"
+			WATCH_RC=0
+			watch_run "$RUN_ID" || WATCH_RC=$?
+			case "$WATCH_RC" in
+			0)
+				echo "The unstable run passed."
+				echo
+				echo "Published:"
+				if [[ -n "$WEB_URL" ]]; then
+					echo "  ${WEB_URL}/releases (the newest unstable- prerelease)"
+				else
+					echo "  (the Releases page of origin's repository on GitHub: the newest unstable- prerelease)"
+				fi
+				exit 0
+				;;
+			1)
+				echo "error: unstable.yml failed for origin/main (${UNSTABLE_SHA}); nothing was published." >&2
+				print_run_failure
+				exit 1
+				;;
+			esac
+			echo "note: ${CLI} could not tell how the run ended; it keeps going. See ${RUN_URL}" >&2
+			exit 0
+		fi
+		echo "note: could not find the run with ${CLI}; not watching it" >&2
+	fi
+	[[ -z "$DISPATCH_OUT" ]] || echo "$DISPATCH_OUT"
+	echo "Started the unstable workflow for origin/main (${UNSTABLE_SHA}). Watch it:"
+	if [[ -n "$WEB_URL" ]]; then
+		echo "  ${WEB_URL}/actions/workflows/unstable.yml"
+	else
+		echo "  (the Actions tab of origin's repository on GitHub)"
+	fi
+	exit 0
+	;;
+esac
 
 # --- Parse arguments ---
 
 BUMP=""
 EXPLICIT_TAG=""
 case "${1:-}" in
+-h | --help) usage 0 ;;
 --major | --minor | --patch) BUMP="${1#--}" ;;
 v[0-9]*)
 	# Must match cliff.toml's tag_pattern and the Makefile's --match glob,
@@ -47,10 +348,11 @@ v[0-9]*)
 	;;
 *) usage ;;
 esac
+(($# == 1)) || usage
 
 # --- Preconditions ---
 
-for tool in git git-cliff go golangci-lint shellcheck curl nix; do
+for tool in git git-cliff go golangci-lint shellcheck pre-commit curl nix; do
 	command -v "$tool" >/dev/null || {
 		echo "error: '$tool' not found on PATH (are you in the dev shell? 'direnv allow' / 'nix develop')" >&2
 		exit 1
@@ -65,7 +367,6 @@ if ! git diff --quiet || ! git diff --cached --quiet; then
 	exit 1
 fi
 
-# The Go implementation releases from main; bash-final preserves the old line.
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 if [[ "$BRANCH" != "main" ]]; then
 	echo "warning: releasing from branch '$BRANCH', not 'main'" >&2
@@ -74,11 +375,35 @@ fi
 # --- Compute the new tag from the latest release tag ---
 
 # Empty when no release tag exists yet: a real v0.0.0 is a valid tag, so
-# it cannot double as the "no tags" sentinel.
-CURRENT=$(git describe --tags --match 'v[0-9]*' --abbrev=0 2>/dev/null || echo "")
+# it cannot double as the "no tags" sentinel. The --match/--exclude pair is
+# the Makefile's VERSION pair, verbatim; keep the two in step. --match is
+# load-bearing: without it a milestone tag such as `phase-1` would be taken
+# for the latest release. The pair sees no bin-vX.Y.Z tag and no rc tag.
+CURRENT=$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude 'v*[!0-9.]*' --abbrev=0 2>/dev/null || echo "")
 if [[ -n "$EXPLICIT_TAG" ]]; then
 	TAG="$EXPLICIT_TAG"
 else
+	# A bump needs a release to bump from, so the first release is explicit
+	# (--patch from nothing would silently pick v0.0.1 or v1.0.0). A local,
+	# unpushed v0.0.0 baseline tag counts as a release tag here.
+	[[ -n "$CURRENT" ]] || {
+		# Release tags can exist and still be out of reach: a shallow clone
+		# or a side branch cannot see them. Telling that user to cut v0.0.0
+		# would put a release below the existing ones.
+		if [[ "$(git rev-parse --is-shallow-repository)" == true ]] ||
+			git for-each-ref --format='%(refname:short)' 'refs/tags/v*' | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+			echo "error: no release tag is reachable from HEAD (shallow clone, or tags not fetched?)" >&2
+		else
+			echo "error: no release tag exists yet; cut the first one explicitly: contrib/release v0.0.0" >&2
+		fi
+		exit 1
+	}
+	# The glob lets extra dot segments through (v1.2.3.4), which the
+	# arithmetic below cannot bump.
+	[[ "$CURRENT" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+		echo "error: the latest release tag ${CURRENT} is not vX.Y.Z; fix or delete it, or cut the next release explicitly: contrib/release vX.Y.Z" >&2
+		exit 1
+	}
 	IFS=. read -r MAJOR MINOR PATCH <<<"${CURRENT#v}"
 	: "${MAJOR:=0}" "${MINOR:=0}" "${PATCH:=0}"
 	case "$BUMP" in
@@ -98,18 +423,45 @@ if [[ -n "$CURRENT" ]] && [[ "$(git rev-list "$CURRENT"..HEAD --count)" -eq 0 ]]
 	exit 1
 fi
 
+# The branch must be a fast-forward of origin's: a release from a branch that
+# is behind or has diverged would fail at the push, after the gate has run.
+# ls-remote --exit-code exits 2 when the ref is absent; any other failure
+# (128 for a network or auth error) must not pass for "absent".
+set +e
+git ls-remote --exit-code --heads origin "refs/heads/${BRANCH}" >/dev/null 2>&1
+LS_REMOTE_STATUS=$?
+set -e
+if [[ "$LS_REMOTE_STATUS" -ne 0 && "$LS_REMOTE_STATUS" -ne 2 ]]; then
+	echo "error: could not reach origin to check ${BRANCH} (git ls-remote exited ${LS_REMOTE_STATUS})" >&2
+	exit 1
+fi
+if [[ "$LS_REMOTE_STATUS" -eq 0 ]]; then
+	git fetch -q --no-tags origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" || {
+		echo "error: could not fetch origin/${BRANCH}" >&2
+		exit 1
+	}
+	if ! git merge-base --is-ancestor "refs/remotes/origin/${BRANCH}" HEAD; then
+		echo "error: ${BRANCH} is behind or has diverged from origin/${BRANCH}; update it first." >&2
+		exit 1
+	fi
+fi
+
 echo "Releasing ${CURRENT:-(no previous tag)} -> ${TAG} on branch ${BRANCH}"
 
 # --- Gate: the local twin of what CI verifies on the tag pipeline ---
 
+pre-commit run --all-files
 make check
+make race
 
 # --- Generate the release notes (they become the tag message) ---
 
 echo "Generating release notes for ${TAG}..."
-make release-notes TAG="$TAG"
-if ! [[ -s dist/RELEASE_NOTES.md ]]; then
-	echo "error: dist/RELEASE_NOTES.md is empty; git-cliff produced no notes." >&2
+make release-notes TAG="$TAG" DIST="$DIST"
+# Whitespace-only notes pass a size test but make a blank tag message and
+# so a blank release body; refuse them too.
+if ! grep -q '[^[:space:]]' "$DIST/RELEASE_NOTES.md"; then
+	echo "error: $DIST/RELEASE_NOTES.md is empty; git-cliff produced no notes." >&2
 	exit 1
 fi
 
@@ -117,40 +469,119 @@ fi
 #
 # --cleanup=whitespace is load-bearing: the default (strip) deletes every
 # line that starts with '#', and git-cliff notes start with '## [x.y.z]'.
-git tag -a --cleanup=whitespace -F dist/RELEASE_NOTES.md "$TAG"
+git tag -a --cleanup=whitespace -F "$DIST/RELEASE_NOTES.md" "$TAG"
+
+# A failed push must not leave the local tag behind, or a rerun would refuse
+# "tag already exists".
+BRANCH_PUSHED=0
+undo_tag() {
+	git tag -d "$TAG" >/dev/null
+	if ((BRANCH_PUSHED)); then
+		echo "error: pushing ${TAG} failed; ${BRANCH} was pushed. Deleted the local tag ${TAG}; fix the cause and rerun." >&2
+	else
+		echo "error: pushing ${BRANCH} failed; nothing was pushed. Deleted the local tag ${TAG}; fix the cause and rerun." >&2
+	fi
+}
 
 # Branch first, then the tag: the branch push runs a normal verify
 # pipeline for any unpushed commits, and the tag push starts the release
 # pipeline on a commit the remote already has.
 #
 # --no-follow-tags is load-bearing on BOTH pushes: with
-# push.followTags=true in the environment, every push — including an
-# explicit tag push — also sends every reachable annotated tag missing
+# push.followTags=true in the environment, every push, including an
+# explicit tag push, also sends every reachable annotated tag missing
 # from the remote. Verified: a bare `git push origin "$TAG"` under
 # followTags pushed a local-only baseline tag plus every historical
 # release tag alongside the new one. This driver pushes only the branch
 # and the tag it just created, explicitly.
 echo "Pushing ${BRANCH}, then ${TAG}..."
-git push --no-follow-tags origin "$BRANCH"
-git push --no-follow-tags origin "$TAG"
-
-WEB_URL=$(git remote get-url origin)
-WEB_URL="${WEB_URL%.git}"
-if [[ "$WEB_URL" =~ ^git@([^:]+):(.+)$ ]]; then
-	WEB_URL="https://${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+git push --no-follow-tags origin "$BRANCH" || {
+	undo_tag
+	exit 1
+}
+BRANCH_PUSHED=1
+# The newest run before the tag push is the floor for the run lookup below.
+if ((WATCH)) && command -v "$CLI" >/dev/null; then
+	take_floor forge_newest_tag_run || true
 fi
+git push --no-follow-tags origin "$TAG" || {
+	undo_tag
+	exit 1
+}
 
+WEB_URL=$(web_url "$(git remote get-url origin)")
+[[ -n "$WEB_URL" ]] || WEB_URL="(origin's repository page)"
+
+RUNS_URL="${WEB_URL}/actions"
+RELEASE_URL="${WEB_URL}/releases/tag/${TAG}"
+TAG_SHA=$(git rev-parse --short=7 "${TAG}^{commit}")
 cat <<EOF
 
-Pushed ${TAG}. release.yml will re-run the gate, cross-compile, write
-the checksums, and create the GitHub release with the generated notes
+Pushed ${TAG} (${TAG_SHA}). release.yml will re-run the gate, cross-compile,
+write the checksums, and create the GitHub release with the generated notes
 as its body.
-
-Watch the run:
-  ${WEB_URL}/actions
-Once released:
-  ${WEB_URL}/releases/tag/${TAG}
 EOF
+
+# --- Watch the release run, then promote (shared with the other forge's copy) ---
+#
+# Find the run the tag push started and wait for it, so a failed run stops
+# the script now and not when the asset poll below times out. Without the
+# CLI (or when it cannot find or watch the run) the asset poll alone decides,
+# as it did before the script watched. Only a release from main can resume
+# with promote-stable: it refuses a tag that is not on main.
+PROMOTE_WAIT=1800
+RESUME=""
+if [[ "$BRANCH" == "main" ]]; then
+	RESUME="contrib/promote-stable --wait ${PROMOTE_WAIT} ${TAG}"
+	INTERRUPT_HINT="Resume once the run passes:
+  ${RESUME}"
+else
+	INTERRUPT_HINT="Stable does not move for a release from '${BRANCH}'."
+fi
+WATCHED=0
+if ((WATCH)); then
+	trap on_interrupt INT
+	if ! command -v "$CLI" >/dev/null; then
+		echo "note: '${CLI}' not found on PATH; not watching the release run" >&2
+	elif lookup_run forge_lookup_tag "$(git rev-parse "${TAG}^{commit}")" "$TAG"; then
+		WATCHED=1
+	else
+		echo "note: could not find the release run with ${CLI} (not logged in, or no run yet); not watching it" >&2
+	fi
+fi
+
+if ((WATCHED)); then
+	print_run_block "$(release_block_title "$TAG")" "$TAG"
+else
+	echo
+	echo "Watch the run:"
+	echo "  ${RUNS_URL}"
+fi
+echo "Once released:"
+echo "  ${RELEASE_URL}"
+
+if ((WATCHED)); then
+	echo
+	echo "Watching the release run. Ctrl-C stops the watch, not the run."
+	WATCH_RC=0
+	watch_run "$RUN_ID" || WATCH_RC=$?
+	case "$WATCH_RC" in
+	0) PROMOTE_WAIT=$PROMOTE_WAIT_AFTER_CI ;; # the run passed: only CDN lag is left
+	1)
+		echo "error: ${RELEASE_RUN} failed for ${TAG}; stable was not moved." >&2
+		print_run_failure
+		if [[ -n "$RESUME" ]]; then
+			echo "  The tag ${TAG} is pushed. Once the run passes, resume with:" >&2
+			echo "  ${RESUME}" >&2
+		else
+			echo "  The tag ${TAG} is pushed. Stable does not move for a release from '${BRANCH}'." >&2
+		fi
+		exit 1
+		;;
+	*) echo "note: ${CLI} could not tell how the run ended; polling the release assets instead" >&2 ;;
+	esac
+fi
+trap - INT
 
 # --- Point stable at the release binaries ---
 #
@@ -159,7 +590,7 @@ EOF
 # branch cannot pull it onto a side line.
 if [[ "$BRANCH" == "main" ]]; then
 	echo
-	contrib/promote-stable --wait 1800 "$TAG"
+	contrib/promote-stable --wait "$PROMOTE_WAIT" "$TAG"
 else
 	echo "note: released from '${BRANCH}', not main, so stable was not moved" >&2
 fi
