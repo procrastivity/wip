@@ -25,12 +25,16 @@ LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DA
 # Every shell script the repo carries. wip's pre-commit hooks check no
 # shell files at all, so this list is the only shell gate — `make lint`,
 # and so CI's lint job, checks it in full.
-SHELLCHECK_FILES := .envrc .agents/setup .agents/resume contrib/check-commit-msg contrib/check-gofumpt contrib/release contrib/promote-stable contrib/publish-unstable contrib/lib/binary-flake.sh scripts/install.sh scripts/sync-mapped.sh
+SHELLCHECK_FILES := .envrc .agents/setup .agents/resume contrib/check-commit-msg contrib/check-gofumpt contrib/release contrib/promote-stable contrib/publish-unstable contrib/update-vendor-hash contrib/lib/binary-flake.sh scripts/install.sh scripts/sync-mapped.sh
 
-.PHONY: fmt lint test race test-registration test-sync-local test-sync-integration check hooks build cross-compile changelog release-notes
+.PHONY: deps fmt lint test race test-registration test-sync-local test-sync-integration check hooks build cross-compile changelog release-notes
 
 fmt:
 	gofumpt -w .
+
+deps:
+	go mod tidy
+	contrib/update-vendor-hash || [ $$? -eq 1 ]
 
 lint:
 	shellcheck -x $(SHELLCHECK_FILES)

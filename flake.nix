@@ -25,6 +25,7 @@
           pname = "wip";
           inherit version;
           src = ./.;
+          # Run `make deps` after changing dependencies to update this hash.
           vendorHash = "sha256-CUfpTI4IP+OWrKINKyFL6MVtMDh5m9CxoWf4iyIdjrs=";
 
           env.CGO_ENABLED = 0;
