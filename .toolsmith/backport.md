@@ -11,7 +11,9 @@ reference implementation, so a gap here is a gap in the fleet's
 most-copied source.
 
 Audited 2026-12-14 at `8516039`, against toolsmith `main` at `2c43028`
-(CONTRACT.md v1.10). The mechanical half comes from
+(CONTRACT.md v1.10). Toolsmith `main` has moved to `6f8b0a9` since (T48,
+T49). Item 27 tracks the kit changes. This file follows T49's item status
+lines. The mechanical half comes from
 `go run ./cmd/toolsmith check` in the toolsmith checkout. It audited 14
 clauses and reported 2 findings: C3.10 and C6.2. The rest comes from
 reading the code, the git history, and the toolsmith playbook's audit
@@ -23,19 +25,24 @@ v1.10. C4.2, C4.4, C4.6 and C4.7 gained text for component targets (T40,
 T45). That text does not apply to wip's tree targets.
 
 Nothing below is urgent. Each item names its clause or T-row, so a
-session can pick one up alone. New items start at 15, so the old numbers
-1 to 14 keep their meaning in older notes.
+session can pick one up alone. Items 1 to 14 keep their old meaning in
+older notes. Items 15 to 22 are open gaps found on 2026-12-14. Items 23 to
+26 are in flight. Item 27 is new. Each item starts with a `Status:` line,
+as toolsmith's T49 asks.
 
 ---
 
 ## In flight
 
 Each of these gaps has a Matter. Do the work in the Matter, not from
-this list. The detail below describes `main` at `8516039`. Each Matter's
-branch or PR closes its gap.
+this list. The detail below describes `main` at `8516039`. Each item turns
+`landed` when its PR merges.
 
-**Stable kit refresh and the cliff tag anchor (C6.2, T39).** Matter
-`stable-kit-refresh`, branch `matter/stable-kit-refresh`.
+**23. Stable kit refresh and the cliff tag anchor (C6.2, T39).**
+Status: open
+
+Matter `stable-kit-refresh`, branch `matter/stable-kit-refresh`, PR #117.
+This item has no backlog entry.
 - The checker reports C6.2. `cliff.toml:48` has the unanchored
   `tag_pattern = "v[0-9]*"`. wip has 10 `bin-v*` tags, so the release
   notes span every earlier release. Use the anchored
@@ -53,22 +60,31 @@ branch or PR closes its gap.
   script passes shellcheck today. The skeleton's list names it and
   `contrib/lib/binary-flake.sh`.
 
-**Unstable track (T41, T47).** Matter `unstable-track`, stacked on
-`stable-kit-refresh`. wip has no `contrib/publish-unstable` and no
+**24. Unstable track (T41, T47).**
+Status: open; backlog 01M9V1VF0719JNM36NV20GN5CM
+
+Matter `unstable-track`, PR #118, stacked on `stable-kit-refresh` (PR
+#117). wip has no `contrib/publish-unstable` and no
 `.github/workflows/unstable.yml`. The Matter adds the release handoff
 (T47) with the track, and the strict `git describe` pair in the
 `Makefile` (item 16).
 
-**Release-run watch (T46).** Matter `release-run-watch`, stacked on
-`unstable-track`. It ports the skeleton's `contrib/release`, so it also
+**25. Release-run watch (T46).**
+Status: open; backlog 01M9V1VF7SR8JKV4EG2866T957
+
+Matter `release-run-watch`, PR #119, stacked on `unstable-track` (PR
+#118). It ports the skeleton's `contrib/release`, so it also
 closes the `contrib/release` half of item 16 and item 19. After the tag
 push, `contrib/release` prints the Actions URL and calls
 `contrib/promote-stable --wait 1800` at once (`contrib/release:162`). A
 failed `release.yml` shows only when the 30-minute asset poll times out.
 
-**Scripted vendorHash re-pin (T44).** Matter `vendor-hash-script`.
+**26. Scripted vendorHash re-pin (T44).**
+Status: open; backlog 01M9K6DCSST82TS6WG90Y5J1HV
+
+Matter `vendor-hash-script`, PR #115.
 `flake.nix:28` pins `vendorHash` by hand, and there is no
-`contrib/update-vendor-hash`. PR #115 adds the script, `make deps` and
+`contrib/update-vendor-hash`. The PR adds the script, `make deps` and
 the `vendor-hash` hook.
 
 ---
@@ -76,6 +92,8 @@ the `vendor-hash` hook.
 ## Open
 
 **15. The manifest carries no `contractReconciledMinor` (C3.10, T25).**
+Status: open
+
 The checker reports it. The `Manifest` struct
 (`internal/manifest/manifest.go:98`) has no field for it. The last whole
 reading pass read v1.3 (`docs/contract-backport/decisions.md`,
@@ -96,6 +114,8 @@ the minor you read, and update the manifest and digest assertions that
 pin the output. Do not set the integer before the review record exists.
 
 **16. `git describe` uses the loose form (C6.2, T42).**
+Status: open
+
 `Makefile:7` runs `git describe --tags --match 'v[0-9]*' --always --dirty`.
 `contrib/release:78` runs the same loose `--match`. An rc tag
 (`v1.2.3-rc1`) or a two-part tag (`v1.2`) can reach the stamp. With
@@ -107,12 +127,16 @@ nothing here. In flight: `unstable-track` changes the `Makefile`, and
 `release-run-watch` changes `contrib/release`.
 
 **17. `release.yml` triggers on `v[0-9]*` (C6.4).**
+Status: open
+
 `.github/workflows/release.yml:12` has `tags: ['v[0-9]*']`. A
 hand-pushed `v1.2.3-rc1` then publishes a release. After item 16 lands,
 the binaries of that release also stamp an earlier version. Use
 `tags: ['v[0-9]+.[0-9]+.[0-9]+']`, as the skeleton does.
 
 **18. The Nix installer steps keep the diagnostics upload.**
+Status: open
+
 No `DeterminateSystems/nix-installer-action` step sets
 `diagnostic-endpoint: ""`. There are six such steps:
 `.github/workflows/ci.yml:27`, `:37`, `:49`, `:63`,
@@ -121,6 +145,8 @@ No `DeterminateSystems/nix-installer-action` step sets
 out and fail a job whose real work passed. Add the input to each step.
 
 **19. `contrib/release` picks a first tag silently.**
+Status: open
+
 With no release tag, `CURRENT` is empty (`contrib/release:78`), and
 `--patch` picks `v0.0.1`. The skeleton's driver refuses and names the
 explicit form (`contrib/release v0.0.0`). wip has release tags, so this
@@ -128,6 +154,8 @@ bites only in a clone without its tags. Low priority. In flight:
 `release-run-watch` ports the skeleton driver, which has the refusal.
 
 **20. `sync-integration.yml` pulls `postgres:17` by tag (C6.5, T43).**
+Status: open
+
 `.github/workflows/sync-integration.yml:22` names the service image with
 no `@sha256:` digest. C6.5's service-image rule reads only `ci.yml` and
 `release.yml`, so the checker does not see this file. The reason for the
@@ -135,6 +163,8 @@ rule applies here too: a tag is a mutable pointer. Pin the digest, or
 record why this third workflow stays outside C6.5.
 
 **21. `WIP_RUNTIME_DIR` has no test-seam comment (C2.6).**
+Status: open
+
 `internal/runlock/runlock.go:62` reads `WIP_RUNTIME_DIR`, a `WIP_*_DIR`
 env var. C2.6 says such a var is a test seam only, and its comment says
 so. The comment on `Root` (`internal/runlock/runlock.go:60`) does not say
@@ -142,6 +172,8 @@ so. The reason is only in `evidence/dogfood/surface-3-decisions.md:79`.
 Add one comment line at the read.
 
 **22. CI has no caches (advisory).**
+Status: open
+
 `ci.yml` has no Nix-store cache (`nix-community/cache-nix-action`) and no
 Go cache (`actions/cache`). The playbook adds both, SHA-pinned, and saves
 them only from pushes to `main`. `release.yml` takes no cache on purpose.
@@ -149,36 +181,104 @@ If you add the Nix-store cache, add the five store-optimisation changes
 from the playbook in the same change. Without them a restore can break
 Nix later.
 
+**27. Port the release branch guard and the remote/default-branch fixes (T48).**
+Status: open
+
+wip's kit copies (PRs #117 to #119) are renders of toolsmith `2c43028`.
+After that, toolsmith `main` added T48. `contrib/release` now refuses a
+release from a branch that is not the remote's default branch, unless you
+pass `--allow-branch`. It reads the branch's upstream remote and the
+remote's default branch instead of hard-coding `origin` and `main`. It
+passes them to `promote-stable` as `--remote` and `--default-branch`.
+`publish-unstable` names the default branch in the unstable README. The
+diff touches `assets/_forge/github/contrib/release`,
+`assets/_forge/github/contrib/publish-unstable` and
+`assets/_skeleton/contrib/promote-stable` in the toolsmith repository.
+After PRs #117 to #119 merge, re-render those three files from toolsmith
+`main`. Keep wip's one `--no-follow-tags` comment in `contrib/release`.
+Three upstream notes from the reviews belong to toolsmith, not wip. The
+explicit `contrib/release vX.Y.Z` form has no ordering or already-on-origin
+check, the unstable success text claims a build even when the change gate
+skipped it, and `contrib/update-vendor-hash` gives an unclear message when
+`nix` is not on PATH.
+
 ---
 
 ## Resolved since the 2026-09-10 audit
 
-- **1. README.md (C7.5).** `6f7a61b` added it.
-- **2. `make hooks` commit-msg stage (C6.6).** `9a8089d`. `Makefile:51`
-  installs both hook types.
-- **3. Unpinned GitHub Actions (C6.5).** `4b44e5a`. All 14 `uses:` lines
-  in the three workflows carry a SHA.
-- **4. No `manifest_digest` (C3.4).** `ab573a6`.
-- **5. No contract version (C3.6).** `ab573a6`.
-- **6. Four copies of `install.go`.** `1a0eb9d` moved the bodies to
-  `internal/harness/install.go` and removed the stale-check wrappers.
-- **7. Six-state drift vocabulary (C4.5).** `1a0eb9d`.
-- **8. Untracked `docs/install-target-devin.md`.** The owner deleted it.
-  `ce8225a` records the decision (`docs/contract-backport/decisions.md`
-  §1.4). The file is absent from the main checkout today.
-- **9. `.wip/` ignore posture (C6.8).** `bacb469` moved it to
-  `.gitignore:7` with the reason. The owner's clone still has a
-  redundant `.wip/` line in `.git/info/exclude`.
-- **10. `OutputSchema` undecided (C3.7).** `ab573a6` kept it as a
-  reserved slot and said so at `internal/manifest/verbs.go:23`.
-- **11. Inline skill description (C4.4, T27).** `844dc8f` moved it to
-  `assets/templates/skills/description.txt`, with the
-  `validation.skill-description` check in `internal/harness/description.go`.
-- **12. No duplicate-name panic (C4.2).** `c06b126`.
-- **14. One refusal for two risks (C4.5, C4.6, C4.7).** `1a0eb9d` ported
-  `harness.Status` and the three refusal codes.
-- **T37 release installer.** `8a95dcd` adopted it
-  (`docs/release-installer/decisions.md`).
+**1. README.md (C7.5).**
+Status: landed 6f7a61b
+
+`6f7a61b` added it.
+
+**2. `make hooks` commit-msg stage (C6.6).**
+Status: landed 9a8089d
+
+`9a8089d`. `Makefile:51` installs both hook types.
+
+**3. Unpinned GitHub Actions (C6.5).**
+Status: landed 4b44e5a
+
+`4b44e5a`. All 14 `uses:` lines in the three workflows carry a SHA.
+
+**4. No `manifest_digest` (C3.4).**
+Status: landed ab573a6
+
+`ab573a6`.
+
+**5. No contract version (C3.6).**
+Status: landed ab573a6
+
+`ab573a6`.
+
+**6. Four copies of `install.go`.**
+Status: landed 1a0eb9d
+
+`1a0eb9d` moved the bodies to `internal/harness/install.go` and removed
+the stale-check wrappers.
+
+**7. Six-state drift vocabulary (C4.5).**
+Status: landed 1a0eb9d
+
+`1a0eb9d`.
+
+**8. Untracked `docs/install-target-devin.md`.**
+Status: landed ce8225a
+
+The owner deleted it. `ce8225a` records the decision
+(`docs/contract-backport/decisions.md` §1.4). The file is absent from the
+main checkout today.
+
+**9. `.wip/` ignore posture (C6.8).**
+Status: landed bacb469
+
+`bacb469` moved it to `.gitignore:7` with the reason. The owner's clone
+still has a redundant `.wip/` line in `.git/info/exclude`.
+
+**10. `OutputSchema` undecided (C3.7).**
+Status: landed ab573a6
+
+`ab573a6` kept it as a reserved slot and said so at
+`internal/manifest/verbs.go:23`.
+
+**11. Inline skill description (C4.4, T27).**
+Status: landed 844dc8f
+
+`844dc8f` moved it to `assets/templates/skills/description.txt`, with the
+`validation.skill-description` check in `internal/harness/description.go`.
+
+**12. No duplicate-name panic (C4.2).**
+Status: landed c06b126
+
+`c06b126`.
+
+**14. One refusal for two risks (C4.5, C4.6, C4.7).**
+Status: landed 1a0eb9d
+
+`1a0eb9d` ported `harness.Status` and the three refusal codes.
+
+The T37 release installer has no number. `8a95dcd` adopted it
+(`docs/release-installer/decisions.md`).
 
 ---
 
@@ -186,13 +286,16 @@ Nix later.
 
 Recorded so nobody "fixes" them:
 
+**13. doctor.findings-present conforms (C2.5, T26).**
+Status: declined — not a defect: contract v1.2 sanctions <verb>.findings-present
+
+Contract v1.2 sanctions the form (`internal/verbs/doctor/doctor.go:195`).
+Do not rename it into `validation.*`.
+
 - **Nix stamps the commit, make stamps the tag (C1.7).** `flake.nix:14`
   documents it. A VERSION file would be a second copy of a fact.
 - **CHANGELOG.md is absent from the index (C6.3).** Correct.
 - **`WIP_*_SKILLS_DIR` env vars (C2.6).** They are test seams, and the
   comment on each `SkillsDirEnv` constant says so.
-- **`doctor.findings-present` (C2.5, T26).** This was item 13. Contract
-  v1.2 sanctions the form (`internal/verbs/doctor/doctor.go:195`). Do not
-  rename it into `validation.*`.
 - **No component-target receipt code (T40, T45).** wip has only tree
   targets, so the playbook's pre-T45 receipt item does not apply.
