@@ -5,6 +5,11 @@ store and projectors while the normal CLI remains independent of a companion.
 Its extensions below add bounded Laravel transport and explicit CLI pairing.
 It is not production sync, a daemon, or permission to use real data.
 
+The [concurrent-edit qualification](concurrent-edit-qualification.md) separates
+sequential amendments, independent same-node edits and locator boundaries. Its
+dual-backend client cases extend the Server-owned conformance suite rather than
+introducing another transport harness or changing conflict policy.
+
 Run the disposable Hybrid/Fluke scenarios from the repository root:
 
 ```sh
