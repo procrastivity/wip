@@ -42,6 +42,22 @@ jobs:
         env:
           GOFLAGS: -count=1
 
+  # TEMPORARY (race-speedup step-05): prove make race fits go test's default
+  # 10-minute per-package timeout on a runner. Drop this job before merge.
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: DeterminateSystems/nix-installer-action@e50d5f73bfe71c2dd0aa4218de8f4afa59f8f81d # v16
+      - name: Run race tests
+        run: nix develop --command make race
+        env:
+          GOFLAGS: -count=1
+
   nix-build:
     runs-on: ubuntu-latest
     steps:
