@@ -2,11 +2,11 @@ package render
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tiers"
 )
 
@@ -16,7 +16,7 @@ import (
 // and sweeps its scratch directory.
 func TestClean_ReapsStaleOpenDispatchAsCrashOrphan(t *testing.T) {
 	backdated := time.Now().Add(-48 * time.Hour)
-	s, err := store.OpenWithClock(filepath.Join(t.TempDir(), "wip.db"), func() time.Time { return backdated })
+	s, err := store.OpenWithClock(storetest.FreshStorePath(t), func() time.Time { return backdated })
 	if err != nil {
 		t.Fatalf("OpenWithClock: %v", err)
 	}

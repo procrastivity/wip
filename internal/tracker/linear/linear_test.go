@@ -8,12 +8,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -443,7 +443,7 @@ func TestStateDeliveryImplementsTheLeaseMatrix(t *testing.T) {
 
 func TestFlushAfterObservedLinearReopen(t *testing.T) {
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

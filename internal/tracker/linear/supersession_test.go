@@ -2,10 +2,10 @@ package linear
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -28,7 +28,7 @@ func TestFlushPreservesRequiredLinearTransition(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
-			s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+			s, err := store.Open(storetest.FreshStorePath(t))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -3,10 +3,10 @@ package writesurface
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/wiperr"
 )
 
@@ -18,7 +18,7 @@ type batchFixture struct {
 
 func newBatchFixture(t *testing.T, title string) batchFixture {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

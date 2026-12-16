@@ -9,10 +9,10 @@ package readsurface
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 )
 
 var ctx = context.Background()
@@ -31,7 +31,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
