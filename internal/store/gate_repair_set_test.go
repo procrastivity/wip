@@ -8,6 +8,8 @@ import (
 )
 
 func TestRepairGateExemptionsCommitsOneEventPerGateInOneCommand(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	for _, gate := range []string{"reviewed-local", "verified"} {
 		h.declareGate(gate, ScaleMatter)
@@ -60,6 +62,8 @@ func TestRepairGateExemptionsCommitsOneEventPerGateInOneCommand(t *testing.T) {
 }
 
 func TestRepairGateExemptionsWritesEveryRowBeforeV13(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), preV13Register(), 12)
 	for _, gate := range []string{"reviewed-local", "verified"} {
 		if err := h.DeclareGate(h.ctx, h.Repo, gate, ScaleMatter); err != nil {

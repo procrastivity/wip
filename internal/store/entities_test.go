@@ -82,6 +82,8 @@ func (h *harness) wantArchive(what string, want ...string) {
 // to be able to hold two of them that are alike in every column but the one that
 // is never a key: identity.
 func TestARepoNeedsNoRemoteAndTwoLocalOnesDifferByIdentityAlone(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	second := h.attachRepo(RepoAttached{Label: "fixture"})
@@ -113,6 +115,8 @@ func TestARepoNeedsNoRemoteAndTwoLocalOnesDifferByIdentityAlone(t *testing.T) {
 // key is present it is unique, and a Repo adopting a remote another already claims
 // is refused by the store rather than discovered later.
 func TestARepoWithARemoteRefusesASecondClaimant(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	const remote = "git@github.com:procrastivity/wip.git"
@@ -161,6 +165,8 @@ func TestARepoWithARemoteRefusesASecondClaimant(t *testing.T) {
 // remote is an *update*, not a new Repo: nothing downstream keys on the natural
 // key, so the identity survives, and with it every event that ever named it.
 func TestAdoptingARemoteKeepsTheRepoAndItsHistory(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	before := h.eventsOf(h.Repo)
@@ -221,6 +227,8 @@ func TestAdoptingARemoteKeepsTheRepoAndItsHistory(t *testing.T) {
 // linked worktree. The label is a mutable attribute and is unique only within its
 // Repo (PLAN 1.1) — two Repos may each have a clone called `main`.
 func TestACloneKeysOnItsGitCommonDirAndLabelsAreUniquePerRepo(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	birth := h.birthEventOf(h.Clone)
@@ -273,6 +281,8 @@ func TestACloneKeysOnItsGitCommonDirAndLabelsAreUniquePerRepo(t *testing.T) {
 }
 
 func TestValidRawCloneAttachmentReplays(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	other := h.attachRepo(RepoAttached{Label: "other"})
 	clone := h.attachClone(CloneAttached{Repo: other, GitCommonDir: "/tmp/other/.git", Label: "main"})
@@ -305,6 +315,8 @@ func TestValidRawCloneAttachmentReplays(t *testing.T) {
 }
 
 func TestCloneAttachmentRejectsMismatchedRepoAtomically(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"commit", "replay", "upgrade"} {
 		for _, reverse := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/reverse=%v", mode, reverse), func(t *testing.T) {
@@ -374,6 +386,8 @@ func TestCloneAttachmentRejectsMismatchedRepoAtomically(t *testing.T) {
 // are the same shape as remote adoption: the ULID and the history stay, one
 // attribute moves.
 func TestACloneCanBeRelinkedAndRelabelled(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	birth := h.birthEventOf(h.Clone)
@@ -431,6 +445,8 @@ func TestACloneCanBeRelinkedAndRelabelled(t *testing.T) {
 // SQLite treats NULLs as distinct, so a bare unique index would happily let one
 // Clone have two main worktrees.
 func TestTheMainWorktreeHasNoNameAndACloneHasOnlyOne(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	birth := h.birthEventOf(h.Worktree)
@@ -495,6 +511,8 @@ func TestTheMainWorktreeHasNoNameAndACloneHasOnlyOne(t *testing.T) {
 // Stage's entity-hood is what the third row asserts: it is a row exactly like
 // Step, with its own ULID, its own sort key, and a lifecycle of its own.
 func TestANodeExistsAtEveryScaleAndKnowsItsMatter(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("shape", "The shape of the tree")
@@ -552,6 +570,8 @@ func TestANodeExistsAtEveryScaleAndKnowsItsMatter(t *testing.T) {
 // column rather than carrying it. `matter` is resolved from the parent inside the
 // projection, so a payload that names one is not wrong — it is not consulted.
 func TestAPayloadCannotContradictTheDerivedMatter(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	host := h.matter("host", "The real Matter")
@@ -622,6 +642,8 @@ func TestAPayloadCannotContradictTheDerivedMatter(t *testing.T) {
 // resolve a Matter perfectly well, which is precisely why the depth rule cannot
 // live in matterOf and has to be a trigger.
 func TestMaxDepthIsMatterStageStep(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("depth", "Depth")
@@ -671,6 +693,8 @@ func TestMaxDepthIsMatterStageStep(t *testing.T) {
 // disagreeing with itself. Before this was checked it was accepted; see the step-03
 // report.
 func TestATombstonedNodeIsNotAPlaceToPutANode(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("removal", "Removal")
@@ -717,6 +741,8 @@ func TestATombstonedNodeIsNotAPlaceToPutANode(t *testing.T) {
 // Steps called step-01 under two different Stages of one Matter is a collision,
 // and the same locator in two different Matters is not.
 func TestALocatorIsUniqueWithinItsMatterAndNotBeyondIt(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	first := h.matter("first", "The first Matter")
@@ -794,6 +820,8 @@ func TestALocatorIsUniqueWithinItsMatterAndNotBeyondIt(t *testing.T) {
 // three times over one body. The five states are the whole of it: gates are not
 // states and a tombstone is not one either.
 func TestEveryLifecycleTransitionHappensAtEveryScale(t *testing.T) {
+	t.Parallel()
+
 	for _, scale := range []Scale{ScaleMatter, ScaleStage, ScaleStep} {
 		t.Run(string(scale), func(t *testing.T) {
 			h := newHarness(t)
@@ -867,6 +895,8 @@ func TestEveryLifecycleTransitionHappensAtEveryScale(t *testing.T) {
 // cannot disagree: the write fails, the transaction rolls back, and the event is
 // not in the log either.
 func TestATransitionThatCouldNotHaveHappenedIsRefused(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("guarded", "A guarded transition")
@@ -919,6 +949,8 @@ func TestATransitionThatCouldNotHaveHappenedIsRefused(t *testing.T) {
 // Before this was checked, `step.replaced` against a Stage silently turned it into
 // a Step and left its Steps parented to a tombstone. See the step-03 report.
 func TestAmendmentIsStepScopedEvenThoughRemovalIsNot(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("amendment", "Amendment")
@@ -1034,6 +1066,8 @@ func TestAmendmentIsStepScopedEvenThoughRemovalIsNot(t *testing.T) {
 // one Repo reading their config cannot get different answers — there is nowhere
 // for the difference to live.
 func TestProjectConfigIsKeyedAtTheRepoSoClonesCannotDiverge(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	wantColumns(h, "config", []string{"repo", "key", "value"})
@@ -1085,6 +1119,8 @@ func TestProjectConfigIsKeyedAtTheRepoSoClonesCannotDiverge(t *testing.T) {
 // is configuration through an ordinary gate.declared event; what this test
 // checks is that a declaration binds to a scale that exists (D12).
 func TestDeclareGateValidatesItsScale(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	refusalMentions(t, "a gate bound to no scale",
@@ -1135,6 +1171,8 @@ func TestDeclareGateValidatesItsScale(t *testing.T) {
 // project. At Matter scale there are no enclosing scales, so the predicate is:
 // Done, with every matter-scale gate the Repo declares closed against it.
 func TestAMatterSealsWhenItIsDoneWithItsDeclaredGatesClosed(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("sealing", "A Matter that seals")
@@ -1169,6 +1207,8 @@ func TestAMatterSealsWhenItIsDoneWithItsDeclaredGatesClosed(t *testing.T) {
 // something would have to notice. A predicate is simply true once both are, in
 // either order — so this test writes them in both orders and expects one answer.
 func TestFinishAndGateCloseAreOrderIndependent(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
@@ -1198,6 +1238,8 @@ func TestFinishAndGateCloseAreOrderIndependent(t *testing.T) {
 // binds to a scale (D12), and the Matter-scale predicate has no business consulting
 // a gate declared for Steps.
 func TestAStepScaleGateDoesNotAffectMatterSealing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	if err := h.DeclareGate(h.ctx, h.Repo, "verified", ScaleStep); err != nil {
@@ -1247,6 +1289,8 @@ func TestAStepScaleGateDoesNotAffectMatterSealing(t *testing.T) {
 // A removed node is soft-deleted and stays a valid identity reference (D44); what
 // it is not is part of any answer.
 func TestATombstonedMatterNeverAppearsInTheArchive(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("folded", "A Matter that was folded into another")
@@ -1309,6 +1353,8 @@ func TestATombstonedMatterNeverAppearsInTheArchive(t *testing.T) {
 // and not a special case in code, which is why the assertion is about the event's
 // own columns as much as about the row.
 func TestABatchKeysAtNoTier(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	named := h.commitOne(func(_ context.Context, tx *Tx) (Draft, error) {
@@ -1349,6 +1395,8 @@ func TestABatchKeysAtNoTier(t *testing.T) {
 // implies nothing about ordering or structure (D18, D24), and an empty Batch is
 // legal.
 func TestBatchMembershipIsIdempotentPerBatchAndMatter(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	batch := h.commitOne(func(_ context.Context, tx *Tx) (Draft, error) {
@@ -1416,6 +1464,8 @@ func (h *harness) wantMembers(what, batch string, want ...string) {
 // projectionTables, which is what makes the rule a later phase adds automatically
 // covered by Rebuild.
 func TestRunAndOutboxRowsExistFromEventOneWithNoVerbsYet(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("outbox-shape", "Outbox shape")
 
@@ -1481,6 +1531,8 @@ func TestRunAndOutboxRowsExistFromEventOneWithNoVerbsYet(t *testing.T) {
 // provenances. Deferred is a provenance and not a second list, which is what the
 // third case is for.
 func TestABacklogEntryRecordsHowItArrived(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("host", "The Matter work was found in")
@@ -1540,6 +1592,8 @@ func TestABacklogEntryRecordsHowItArrived(t *testing.T) {
 // not-yet-acted-upon — which is why a reason is mandatory at the point of the
 // decision rather than reconstructed in a retro.
 func TestABacklogEntryLeavesByPlanningOrDeclining(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	enter := func(title string) string {
@@ -1644,6 +1698,8 @@ func TestABacklogEntryLeavesByPlanningOrDeclining(t *testing.T) {
 // Clone + Worktree rather than owned by a node, and a cleared cursor is a
 // first-class answer rather than an error: attention is allowed to be nowhere.
 func TestTheCursorIsKeyedAtCloneAndWorktreeAndMayBeNowhere(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("attention", "Where attention is")
@@ -1721,6 +1777,8 @@ func TestTheCursorIsKeyedAtCloneAndWorktreeAndMayBeNowhere(t *testing.T) {
 // evidence of work rather than administration. A reason that could be absent would
 // make that distinction unaskable.
 func TestADispatchIsBracketedAndAlwaysClosesWithAReason(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	for _, reason := range []CloseReason{CloseCompleted, CloseSuperseded, CloseReaped} {
@@ -1811,6 +1869,8 @@ func TestADispatchIsBracketedAndAlwaysClosesWithAReason(t *testing.T) {
 // inert until P3, so what the store owes it now is that the column moves and that
 // nothing else does.
 func TestAReferenceBindsToALiveNode(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("refs", "References")

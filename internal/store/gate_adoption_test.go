@@ -9,6 +9,8 @@ import (
 // or bless today's derived seals from imported history. Both Matters originate
 // elsewhere; only one is sealed by a local command before the upgrade.
 func TestGateAdoptionReconstructsHistoricalLocalSeals(t *testing.T) {
+	t.Parallel()
+
 	src := newHarnessAt(t, filepath.Join(t.TempDir(), "source.db"), register, 17)
 	dst := newHarnessAt(t, filepath.Join(t.TempDir(), "receiver.db"), register, 17)
 	for _, h := range []*harness{src, dst} {

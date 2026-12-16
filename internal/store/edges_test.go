@@ -37,6 +37,8 @@ import (
 // still there afterwards, which is the whole content of "never hard-deleted"
 // (D44).
 func TestAnAddedEdgeIsOneRowAndARemovedEdgeIsATombstone(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("edges", "A Matter whose order means something")
@@ -123,6 +125,8 @@ func TestAnAddedEdgeIsOneRowAndARemovedEdgeIsATombstone(t *testing.T) {
 // is a new row with a new identity while the old one stays tombstoned. Re-adding
 // is never resurrection, because an identity is never reissued (D44).
 func TestTheLiveEdgeIndexRefusesADuplicateAndPermitsAReAdd(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("edges", "Edges")
@@ -184,6 +188,8 @@ func TestTheLiveEdgeIndexRefusesADuplicateAndPermitsAReAdd(t *testing.T) {
 // command could take out another node's edge, and the log would read as though the
 // first node had had that edge all along.
 func TestARemovalMustNameAnEdgeThatIsActuallyTheSubjects(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("edges", "Edges")
@@ -230,6 +236,8 @@ func TestARemovalMustNameAnEdgeThatIsActuallyTheSubjects(t *testing.T) {
 // nobody asked — so the substrate is what makes it unrepresentable, rather than
 // the check being the only thing standing in the way.
 func TestASelfEdgeIsRefusedByTheSubstrate(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("edges", "Edges")
@@ -266,6 +274,8 @@ func TestASelfEdgeIsRefusedByTheSubstrate(t *testing.T) {
 // a Matter on a Matter. None of those is a special case here — they are five rows
 // in one table, which is the point of not modelling edges per scale.
 func TestAnyNodeMayBlockAnyNodeWithinAndAcrossMatters(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	here := h.matter("here", "The Matter the work is in")
@@ -334,6 +344,8 @@ func TestAnyNodeMayBlockAnyNodeWithinAndAcrossMatters(t *testing.T) {
 // silently doing nothing a second time — a projection that shrugged at a removal
 // it had already applied would have stopped being a projection (exactlyRows).
 func TestOneTombstoneMechanismServesNodesAndEdges(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("removal", "Removal")
@@ -416,6 +428,8 @@ func TestOneTombstoneMechanismServesNodesAndEdges(t *testing.T) {
 // What it stops being is live — it answers no read that asks for a node, and it
 // does not resolve by locator at all.
 func TestARemovedNodeStaysResolvableByIdentity(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("removal", "Removal")
@@ -486,6 +500,8 @@ func TestARemovedNodeStaysResolvableByIdentity(t *testing.T) {
 // without sealing. It is not a deletion, and it leaves no tombstone — which is why
 // the assertion below reads the column rather than the state.
 func TestCanceledIsNotATombstoneAtAnyScale(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	// The lifecycle is uniform at every scale (MODEL §2.2), so all three cancel the
@@ -571,6 +587,8 @@ func TestCanceledIsNotATombstoneAtAnyScale(t *testing.T) {
 // rather than two values of one thing — so both assertions below are about one row
 // carrying both answers at once.
 func TestCanceledAndTombstonedAreOrthogonalInBothOrders(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("orthogonal", "Two mechanisms, one row")
@@ -655,6 +673,8 @@ func TestCanceledAndTombstonedAreOrthogonalInBothOrders(t *testing.T) {
 // The edge row itself is untouched and stays tombstone-free. It is out of force,
 // not removed — which is a different thing, and the row says so.
 func TestAnEdgeIsOutOfForceOnceEitherEndIsRemoved(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("force", "Edges in force")
 
@@ -699,6 +719,8 @@ func TestAnEdgeIsOutOfForceOnceEitherEndIsRemoved(t *testing.T) {
 // because BlockedBy and Cycles read one definition of an edge in force and must
 // therefore agree about a removed node.
 func TestTheAuditIgnoresLoopsThroughRemovedNodes(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("phantom", "Loops through removed nodes")
 

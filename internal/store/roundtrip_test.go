@@ -209,6 +209,8 @@ func wantSameAnswers(t *testing.T, what string, before, after map[string]string)
 // mints is above every id the last one wrote — which is the single fact the whole
 // design rests on, an event's identity doubling as the total order (D44, D51).
 func TestTheStoreComesBackExactlyAsItWasLeft(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	richHistory(h)
 
@@ -302,6 +304,8 @@ var executionFamilies = map[Family]bool{
 // one of them, and the substrate refuses a row disagreeing with the rule in any
 // of the three positions.
 func TestEveryRegisteredTypeCarriesExactlyTheDimensionsItsRuleNames(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("dimensions", "Dimensions are a static function of type")
 	full := Env{Repo: h.Repo, Clone: h.Clone, Worktree: h.Worktree}
@@ -526,6 +530,8 @@ func whatMeansSomething(h *harness) map[string]string {
 // come out as dense multiples of the gap in the order the event named, because
 // magnitude carries nothing.
 func TestSortKeyReordersWithoutImplyingExecutionOrder(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("ordering", "Presentation order is not execution order")
 	h.start(matter)
@@ -613,6 +619,8 @@ func TestSortKeyReordersWithoutImplyingExecutionOrder(t *testing.T) {
 // would have no way to tell "done" from "did nothing" — and under D61 a mutation
 // with no event is a mutation the log cannot narrate and a rebuild would lose.
 func TestACommandThatProducedNoEventIsNotACommit(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	richHistory(h)
 

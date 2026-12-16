@@ -3,6 +3,8 @@ package store
 import "testing"
 
 func TestCursorRowDistinguishesAbsentSetAndCleared(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	m := h.matter("row", "Row")
 	v := h.View

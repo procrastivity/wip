@@ -26,6 +26,8 @@ func spawnRoleForTest(h *harness, dispatch string, name RoleName) string {
 }
 
 func TestRoleLifecycleBindsToDispatchAndClone(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	dispatch := openDispatchForTest(h)
 
@@ -71,6 +73,8 @@ func TestRoleLifecycleBindsToDispatchAndClone(t *testing.T) {
 }
 
 func TestRoleSpawnRefusals(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	dispatch := openDispatchForTest(h)
 
@@ -125,6 +129,8 @@ func TestRoleSpawnRefusals(t *testing.T) {
 }
 
 func TestRoleEventsCarryTheDispatchDimensions(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
 	onFeature := h.with(Env{Repo: h.Repo, Clone: h.Clone, Worktree: feature})
@@ -163,6 +169,8 @@ func TestRoleEventsCarryTheDispatchDimensions(t *testing.T) {
 }
 
 func TestDispatchCloseReapsItsOpenRoles(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	dispatch := openDispatchForTest(h)
 	reaped := spawnRoleForTest(h, dispatch, RoleBuilder)
@@ -195,6 +203,8 @@ func TestDispatchCloseReapsItsOpenRoles(t *testing.T) {
 }
 
 func TestBatchSweepReapsRolesThroughRunAndDispatch(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("sweep-roles", "Sweep reaps roles")
 	batch := h.newAnonymousBatch(matter)

@@ -6,6 +6,8 @@ import (
 )
 
 func TestOpenMatterDispatchesListsOpenMatterDispatchesOnly(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
 	onFeature := Request{Actor: ActorHuman, Env: Env{Repo: h.Repo, Clone: h.Clone, Worktree: feature}}

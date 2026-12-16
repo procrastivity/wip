@@ -11,6 +11,8 @@ import (
 )
 
 func TestEffectiveGateRequirementsNoDeclarations(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("plain", "No declared gates")
 	node, err := h.Node(h.ctx, matter)
@@ -34,6 +36,8 @@ func TestEffectiveGateRequirementsNoDeclarations(t *testing.T) {
 }
 
 func TestEffectiveGateRequirementsPreserveStatesAndClosureMetadata(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	for _, declaration := range []struct {
 		gate  string
@@ -122,6 +126,8 @@ func TestEffectiveGateRequirementsPreserveStatesAndClosureMetadata(t *testing.T)
 }
 
 func TestEffectiveGateRequirementsOrderOwnNearestAncestorAndLexical(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	declarations := []struct {
 		gate  string
@@ -161,6 +167,8 @@ func TestEffectiveGateRequirementsOrderOwnNearestAncestorAndLexical(t *testing.T
 }
 
 func TestNodeCompletionAgreesWithLocallyCompleteAndSealedAndOverlay(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "verified", ScaleStep); err != nil {
 		t.Fatal(err)
@@ -220,6 +228,8 @@ func TestNodeCompletionAgreesWithLocallyCompleteAndSealedAndOverlay(t *testing.T
 }
 
 func TestCanceledMatterStopsImposingInheritedGates(t *testing.T) {
+	t.Parallel()
+
 	for _, nested := range []bool{false, true} {
 		t.Run(map[bool]string{false: "direct", true: "through-stage"}[nested], func(t *testing.T) {
 			h := newHarness(t)
@@ -321,6 +331,8 @@ func TestCanceledMatterStopsImposingInheritedGates(t *testing.T) {
 }
 
 func TestNodeCompletionPendingOnlyAppliesToDoneNodes(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
 		t.Fatal(err)
@@ -369,6 +381,8 @@ func TestNodeCompletionPendingOnlyAppliesToDoneNodes(t *testing.T) {
 }
 
 func TestEffectiveGateRequirementsClosedStateWinsOverExemption(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
 		t.Fatal(err)
@@ -406,6 +420,8 @@ func TestEffectiveGateRequirementsClosedStateWinsOverExemption(t *testing.T) {
 }
 
 func TestEffectiveGateRequirementsReadsRoleClosureActor(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "ci-green", ScaleMatter); err != nil {
 		t.Fatal(err)
@@ -453,6 +469,8 @@ func TestEffectiveGateRequirementsReadsRoleClosureActor(t *testing.T) {
 }
 
 func TestNodeCompletionOverlayAgreesWithProjectedFinishAndGateClose(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	for _, gate := range []string{"review", "approve"} {
 		if err := h.DeclareGate(h.ctx, h.Repo, gate, ScaleMatter); err != nil {
@@ -507,6 +525,8 @@ func TestNodeCompletionOverlayAgreesWithProjectedFinishAndGateClose(t *testing.T
 }
 
 func TestArchivedMattersMatchesCanonicalCompletionAndLegacyView(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	preDeclaration := h.matter("pre-declaration", "Sealed before declaration")
 	h.start(preDeclaration)
@@ -578,6 +598,8 @@ func TestArchivedMattersMatchesCanonicalCompletionAndLegacyView(t *testing.T) {
 // all three scales, with one gate name, so what is being shown is that the scale
 // travels with the state rather than being implied by the table.
 func TestGateStateIsHeldAtEveryScale(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	held := make(map[Scale]string, 3)
@@ -635,6 +657,8 @@ func TestGateStateIsHeldAtEveryScale(t *testing.T) {
 // payload does not carry a second copy of it, which two writers could disagree
 // about.
 func TestGateClosedRoundTripsThroughItsPayload(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("round-trip", "A Matter whose gate close is read back")
@@ -701,6 +725,8 @@ func TestGateClosedRoundTripsThroughItsPayload(t *testing.T) {
 // (HANDOFF §1.2) is therefore one row a caller writes, and this test is the only
 // place in this Matter that writes it as *the* declaration.
 func TestTheDogfoodDeclaresExactlyOneGate(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	// A fresh store declares nothing at all. Sealing quantifies over declarations,
@@ -763,6 +789,8 @@ func TestTheDogfoodDeclaresExactlyOneGate(t *testing.T) {
 // declaration exempts Matters that were already sealed. What binds them is
 // `archived_matters`, and only there.
 func TestDeclaringAGateAndClosingOneAreSeparateFacts(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("seam", "A Matter at the seam")
@@ -800,6 +828,8 @@ func TestDeclaringAGateAndClosingOneAreSeparateFacts(t *testing.T) {
 }
 
 func TestProspectiveDeclarationExemptsOnlyAlreadySealedNodes(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
 		t.Fatalf("declare the prior gate: %v", err)
@@ -869,6 +899,8 @@ func TestProspectiveDeclarationExemptsOnlyAlreadySealedNodes(t *testing.T) {
 }
 
 func TestProspectiveDeclarationSnapshotsSealedNodesAtChildScale(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
 		t.Fatalf("declare the enclosing gate: %v", err)
@@ -916,6 +948,8 @@ func TestProspectiveDeclarationSnapshotsSealedNodesAtChildScale(t *testing.T) {
 // the mis-scaled row would take the slot the real close needs and leave the
 // Matter unable to seal ever again.
 func TestAGateClosesAtTheScaleOfItsSubject(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
@@ -966,6 +1000,8 @@ func TestAGateClosesAtTheScaleOfItsSubject(t *testing.T) {
 // answer moves the other. A close must also carry its subject's Repo, even when
 // the caller bypasses locator resolution and submits drafts directly.
 func TestOneReposDeclarationsSayNothingAboutAnothersMatters(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	otherRepo := h.attachRepo(RepoAttached{Label: "other"})
@@ -1029,6 +1065,8 @@ func TestOneReposDeclarationsSayNothingAboutAnothersMatters(t *testing.T) {
 }
 
 func TestRebuildRejectsACrossRepoGateCloseWithoutPartialProjection(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	otherRepo := h.attachRepo(RepoAttached{Label: "other"})
 	h.declareGate("reviewed-local", ScaleMatter)
@@ -1064,6 +1102,8 @@ func TestRebuildRejectsACrossRepoGateCloseWithoutPartialProjection(t *testing.T)
 // that it moves no answer, which it does not, because the Archive excludes
 // tombstoned Matters before it ever looks at a gate.
 func TestAGateClosedAgainstARemovedNodeSealsNothing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
@@ -1108,6 +1148,8 @@ func TestAGateClosedAgainstARemovedNodeSealsNothing(t *testing.T) {
 // answers both fold from events, and sealing, which reads both, is unchanged
 // across a rebuild that clears them.
 func TestGateStateAndDeclarationsAreBothProjections(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	declared := h.declareGate("reviewed-local", ScaleMatter)
@@ -1168,6 +1210,8 @@ func TestGateStateAndDeclarationsAreBothProjections(t *testing.T) {
 // silently dropped a declaration or an exemption would violate first, because
 // sealing is the read that would go stale with no event saying so.
 func TestSealingSurvivesAWipeAndReopenForBothExemptionAndClosure(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	// Sealed before any matter-scale gate exists, so the declaration below has
@@ -1246,6 +1290,8 @@ func TestSealingSurvivesAWipeAndReopenForBothExemptionAndClosure(t *testing.T) {
 // check the scale — so the refusal names the missing node rather than a
 // constraint.
 func TestAGateClosesAgainstANodeAndNothingElse(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	refusalMentions(t, "a gate closed against a Repo",

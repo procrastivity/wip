@@ -27,6 +27,8 @@ func (h *harness) mustDetached(what, worktree string, want bool) {
 }
 
 func TestWorktreeDetachMarksTheRowAndReattachClearsIt(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
 	repoEnv := h.with(Env{Repo: h.Repo})
@@ -44,6 +46,8 @@ func TestWorktreeDetachMarksTheRowAndReattachClearsIt(t *testing.T) {
 }
 
 func TestWorktreeDetachRefusals(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
 	repoEnv := h.with(Env{Repo: h.Repo})
@@ -62,6 +66,8 @@ func TestWorktreeDetachRefusals(t *testing.T) {
 }
 
 func TestPruneShapedCommitClearsTheDetachedWorktreesAttention(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
 	m := h.matter("m", "Matter")
@@ -105,6 +111,8 @@ func TestPruneShapedCommitClearsTheDetachedWorktreesAttention(t *testing.T) {
 }
 
 func TestWorktreeDetachRebuildsIdentically(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
 	h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "live"})
@@ -122,6 +130,8 @@ func TestWorktreeDetachRebuildsIdentically(t *testing.T) {
 }
 
 func TestV19AddsANullDetachColumn(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "wip.db")
 	h := newHarnessAt(t, path, register, 18)
 	feature := h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone, Name: "feature"})
