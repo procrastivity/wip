@@ -202,6 +202,19 @@ check, the unstable success text claims a build even when the change gate
 skipped it, and `contrib/update-vendor-hash` gives an unclear message when
 `nix` is not on PATH.
 
+**28. The race target times out on the runner.**
+Status: open
+
+wip's first Unstable run (run 49669085985, 2026-12-15) failed in
+`make race`: `internal/store` hit go test's default 10-minute timeout.
+Its 253 tests run one at a time and take about 30 minutes under `-race`
+on a GitHub runner. No test found a data race. wip now passes
+`-timeout 60m` in its `race` target and sets the unstable job's
+`timeout-minutes` to 90. Both lines differ from the skeleton, so keep them
+when you re-render the `Makefile` or `unstable.yml`. Toolsmith backlog
+`01M9Y2YPN8PSD64JZP4TGJ6Z41` tracks the skeleton fix. When it lands,
+re-render and mark this item landed.
+
 ---
 
 ## Resolved since the 2026-09-10 audit
