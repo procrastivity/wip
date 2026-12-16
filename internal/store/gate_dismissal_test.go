@@ -22,6 +22,8 @@ func dismissalPayload(gate string, scale Scale, reason string) GateDismissed {
 }
 
 func TestGateDismissalRoundTripsAsDistinctTerminalSatisfaction(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	// The declaration is an event since v13, so it is still there after the
 	// rebuild at the end of this test — which the dismissal rule needs, because
@@ -113,6 +115,8 @@ func TestGateDismissalRoundTripsAsDistinctTerminalSatisfaction(t *testing.T) {
 }
 
 func TestGateDismissalUsesTheOwningVerifierActor(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "verified", ScaleStep); err != nil {
 		t.Fatal(err)
@@ -143,6 +147,8 @@ func TestGateDismissalUsesTheOwningVerifierActor(t *testing.T) {
 }
 
 func TestGateDismissalRejectsMalformedAndInvalidTerminalActions(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
 		t.Fatal(err)
@@ -220,6 +226,8 @@ func TestGateDismissalRejectsMalformedAndInvalidTerminalActions(t *testing.T) {
 }
 
 func TestGateDismissalMigrationAddsOnlyTheNewEventType(t *testing.T) {
+	t.Parallel()
+
 	path := t.TempDir() + "/wip.db"
 	legacy := append([]migration{}, register[:10]...)
 	h := newHarnessAt(t, path, legacy, 10)

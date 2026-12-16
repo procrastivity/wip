@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tiers"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -60,7 +61,7 @@ func TestRefresh_OpensDispatchThenReuses(t *testing.T) {
 // comparison, not what actually got recorded).
 func TestRefresh_SupersedesStaleDispatch(t *testing.T) {
 	current := time.Now().Add(-48 * time.Hour)
-	s, err := store.OpenWithClock(filepath.Join(t.TempDir(), "wip.db"), func() time.Time { return current })
+	s, err := store.OpenWithClock(storetest.FreshStorePath(t), func() time.Time { return current })
 	if err != nil {
 		t.Fatalf("OpenWithClock: %v", err)
 	}

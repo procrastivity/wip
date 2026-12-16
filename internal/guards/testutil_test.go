@@ -9,10 +9,10 @@ package guards_test
 import (
 	"context"
 	"os/exec"
-	"path/filepath"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tiers"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -21,7 +21,7 @@ var ctx = context.Background()
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

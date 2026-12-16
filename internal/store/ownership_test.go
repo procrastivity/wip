@@ -31,6 +31,8 @@ func wantClaims(t *testing.T, s *Store, matter string, want ...string) {
 }
 
 func TestOwnershipDispatchAtomicityAndStaleClose(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("ownership", "unchanged lifecycle")
 	d, err := h.StartMatterDispatch(h.ctx, h.req(), matter, "", nil)
@@ -91,6 +93,7 @@ func TestOwnershipDispatchAtomicityAndStaleClose(t *testing.T) {
 }
 
 func TestOwnershipStoreRaceAndLocationContinuity(t *testing.T) {
+	// Not parallel: two handles race BEGIN IMMEDIATE on one file and must finish inside busy_timeout.
 	h := newHarness(t)
 	l, err := h.Location(h.ctx)
 	if err != nil {
@@ -149,7 +152,9 @@ func TestOwnershipStoreRaceAndLocationContinuity(t *testing.T) {
 	if retained != renamed {
 		t.Fatal("rebuild/reopen changed location")
 	}
-	fresh := newHarness(t)
+	// A real fresh build, not a template copy: this checks that schema v17
+	// mints a new location_id, not that openTemplateCopy re-mints one.
+	fresh := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register, latestVersion(register))
 	fl, _ := fresh.Location(h.ctx)
 	if fl.ID == l.ID {
 		t.Fatal("fresh store reused identity")
@@ -157,6 +162,8 @@ func TestOwnershipStoreRaceAndLocationContinuity(t *testing.T) {
 }
 
 func TestOwnershipMigrationPreservesHistoryAndRefusesDowngrade(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register[:16], 16)
 	matter := h.matter("old", "retained")
 	before, err := h.EventsOfSubject(h.ctx, matter)
@@ -177,6 +184,8 @@ func TestOwnershipMigrationPreservesHistoryAndRefusesDowngrade(t *testing.T) {
 }
 
 func TestOwnershipDeliveryPermutations(t *testing.T) {
+	t.Parallel()
+
 	a := newHarness(t)
 	matter := a.matter("shared", "shared")
 	if err := a.EnableSharedStoreExperiment(a.ctx); err != nil {
@@ -254,6 +263,8 @@ func TestOwnershipDeliveryPermutations(t *testing.T) {
 }
 
 func TestOwnershipAttentionMoveClearAndReverseDelivery(t *testing.T) {
+	t.Parallel()
+
 	a := newHarness(t)
 	first := a.matter("first", "first")
 	second := a.matter("second", "second")
@@ -312,6 +323,8 @@ func TestOwnershipAttentionMoveClearAndReverseDelivery(t *testing.T) {
 }
 
 func TestOwnershipRetainedAfterLifecycleAndReaping(t *testing.T) {
+	t.Parallel()
+
 	for _, ending := range []string{"canceled", "sealed", "reaped", "removed"} {
 		t.Run(ending, func(t *testing.T) {
 			h := newHarness(t)
@@ -357,6 +370,7 @@ func TestOwnershipRetainedAfterLifecycleAndReaping(t *testing.T) {
 }
 
 func TestOwnershipConcurrentFreshInitialization(t *testing.T) {
+	// Not parallel: two concurrent opens of one file must finish inside busy_timeout, which CPU contention from parallel tests can exceed.
 	path := filepath.Join(t.TempDir(), "fresh.db")
 	var wg sync.WaitGroup
 	locations := make(chan string, 2)
@@ -398,6 +412,8 @@ func TestOwnershipConcurrentFreshInitialization(t *testing.T) {
 }
 
 func TestOwnershipRepoIsolationAndCurrentLabels(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("private", "private")
 	claim, err := h.TakeOwnership(h.ctx, h.req(), matter, nil)

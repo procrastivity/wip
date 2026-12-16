@@ -27,6 +27,8 @@ func snapshotEventForTest(t *testing.T, h *harness, operation string) Event {
 }
 
 func TestTransferSnapshotPublicPrivateAndRemoteRebuild(t *testing.T) {
+	t.Parallel()
+
 	src, local, remote := newHarness(t), newHarness(t), newHarness(t)
 	m := src.matter("original", "Upstream title")
 	child := src.step(m, "child", "Canceled step")
@@ -112,6 +114,8 @@ func TestTransferSnapshotPublicPrivateAndRemoteRebuild(t *testing.T) {
 }
 
 func TestTransferSnapshotReferencesAndStrictShapes(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("root", "Root")
 	src.write(m, KindBrief, []byte("unchanged content"))
@@ -189,6 +193,8 @@ func TestTransferSnapshotReferencesAndStrictShapes(t *testing.T) {
 }
 
 func TestTransferSnapshotLegacyImportedFold(t *testing.T) {
+	t.Parallel()
+
 	src := newHarness(t)
 	dst := newHarnessAt(t, filepath.Join(t.TempDir(), "v15.db"), register, 15)
 	m := src.matter("legacy", "Legacy")
@@ -229,6 +235,8 @@ func TestTransferSnapshotLegacyImportedFold(t *testing.T) {
 }
 
 func TestTransferSnapshotCompanionFailureRollsBackRoot(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("atomic", "Atomic")
 	x := exportForTest(t, src, transfer.Selection{Matters: []string{m}})
@@ -258,6 +266,8 @@ func TestTransferSnapshotCompanionFailureRollsBackRoot(t *testing.T) {
 }
 
 func TestTransferSnapshotReferenceAnchorAliasStableOnRebuild(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("aliases", "Aliases")
 	r := applyForTest(t, dst, exportForTest(t, src, transfer.Selection{Matters: []string{m}}))

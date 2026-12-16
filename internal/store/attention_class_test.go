@@ -8,6 +8,8 @@ import (
 )
 
 func TestClassifyAttentionPrecedence(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	fresh := now.Add(-time.Hour)
 	old := now.Add(-AttentionStaleAfter - time.Millisecond)
@@ -61,6 +63,8 @@ func attentionRow(t *testing.T, c RepoCoordination, worktree string) ReportedAtt
 }
 
 func TestCoordinationForAwaitingGatesNamesPendingGates(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	h.declareGate("reviewed", ScaleMatter)
 	matter := h.matter("gated", "Gated")
@@ -88,6 +92,8 @@ func TestCoordinationForAwaitingGatesNamesPendingGates(t *testing.T) {
 }
 
 func TestCoordinationForHereLocalGoneAndStale(t *testing.T) {
+	t.Parallel()
+
 	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	h := newHarnessWithClock(t, func() time.Time { return t0 })
 	matter := h.matter("live", "Live")
@@ -140,6 +146,8 @@ func TestCoordinationForHereLocalGoneAndStale(t *testing.T) {
 func ageOf(v int64) *int64 { return &v }
 
 func TestCoordinationForReceivedReportKeepsOriginalTimeAndIsRemote(t *testing.T) {
+	t.Parallel()
+
 	t0 := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 	a := newHarnessWithClock(t, func() time.Time { return t0 })
 	matter := a.matter("remote", "Remote")
@@ -185,6 +193,8 @@ func TestCoordinationForReceivedReportKeepsOriginalTimeAndIsRemote(t *testing.T)
 }
 
 func TestReportedAttentionDetailJSONIsAdditive(t *testing.T) {
+	t.Parallel()
+
 	age := int64(5)
 	raw, err := json.Marshal(ReportedAttentionDetail{State: "awaiting-gates", People: []ClaimPerson{}, AgeSeconds: &age, Class: AttentionAwaitingGates, PendingGates: []PendingGate{{Gate: "g"}}})
 	if err != nil {

@@ -6,6 +6,8 @@ import (
 )
 
 func TestTrackerBacklogPushDefaultsToManualEvenWithABackend(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	want := func(expected TrackerBacklogPush) {
 		t.Helper()
@@ -36,6 +38,8 @@ func TestTrackerBacklogPushDefaultsToManualEvenWithABackend(t *testing.T) {
 }
 
 func TestTrackerBacklogPushIsRepoTierConfigAndQueuesNothing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	before, err := h.Events(h.ctx)
 	if err != nil {

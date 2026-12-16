@@ -420,6 +420,8 @@ func wantSameProjectionThroughMigration(t *testing.T, what string, before, after
 // least likely to be caught breaking, because a schema change that silently
 // rewrote the log would still leave a store that opens.
 func TestASyntheticMigrationBacksUpAppliesAndKeepsEverything(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 
@@ -495,6 +497,8 @@ func TestASyntheticMigrationBacksUpAppliesAndKeepsEverything(t *testing.T) {
 // at every open would leave a store that still works and a `schema_migrations`
 // row whose `applied_at` moved, so that is what is checked.
 func TestAnOpenWithNothingToMigrateTouchesNothing(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 	latest := latestVersion(shipped())
@@ -545,6 +549,8 @@ func TestAnOpenWithNothingToMigrateTouchesNothing(t *testing.T) {
 // store is the one artifact that cannot be regenerated — so nothing is dropped,
 // nothing is copied aside, and the open simply does not happen.
 func TestAStoreFromANewerBinaryIsRefusedAndNotDowngraded(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 
@@ -594,6 +600,8 @@ func TestAStoreFromANewerBinaryIsRefusedAndNotDowngraded(t *testing.T) {
 // row-for-row the store from before, with the backup beside it to prove the
 // framework thought so too.
 func TestAMigrationThatFailsPartwayLeavesNothingBehind(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 
@@ -640,6 +648,8 @@ func TestAMigrationThatFailsPartwayLeavesNothingBehind(t *testing.T) {
 // unit that either landed or did not, and re-running an applied migration is
 // exactly what forward-only migrations must never do.
 func TestAllOrNothingIsPerMigrationAndNotPerOpen(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 	reg := through(syntheticV3, brokenV4)
@@ -682,6 +692,8 @@ func TestAllOrNothingIsPerMigrationAndNotPerOpen(t *testing.T) {
 // write-ahead log held half the content, or truncated on the way out would
 // satisfy "a sidecar exists" and fail here.
 func TestTheBackupAFailedMigrationLeftRestoresTheStore(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 
@@ -727,6 +739,7 @@ func TestTheBackupAFailedMigrationLeftRestoresTheStore(t *testing.T) {
 // The clock is pinned so the collision is the subject rather than a race the test
 // has to win.
 func TestABackupNeverOverwritesTheOneAlreadyThere(t *testing.T) {
+	// Not parallel: it swaps the package-level clock that every migrating open reads.
 	pinned := time.Date(2026, 7, 29, 21, 5, 0, 0, time.UTC)
 	was := clock
 	clock = func() time.Time { return pinned }
@@ -790,6 +803,8 @@ func TestABackupNeverOverwritesTheOneAlreadyThere(t *testing.T) {
 // something: the same store, damaged the same way, reopened at the *current*
 // projection version, comes back still damaged.
 func TestAProjectionBuiltUnderOlderRulesIsRefoldedAtOpen(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	dir := filepath.Dir(h.Path())
 	running := richHistory(h)
@@ -849,6 +864,8 @@ func TestAProjectionBuiltUnderOlderRulesIsRefoldedAtOpen(t *testing.T) {
 }
 
 func TestRepoValidationBoundarySurvivesRefolds(t *testing.T) {
+	t.Parallel()
+
 	for _, scale := range []Scale{ScaleMatter, ScaleStage, ScaleStep} {
 		t.Run(string(scale), func(t *testing.T) {
 			h := newHarness(t)
@@ -914,6 +931,7 @@ func TestRepoValidationBoundarySurvivesRefolds(t *testing.T) {
 }
 
 func TestProjectionActivationIsAtomic(t *testing.T) {
+	// Not parallel: two concurrent opens of one file must finish inside busy_timeout, which CPU contention from parallel tests can exceed.
 	h := newHarness(t)
 	matter := h.matter("old", "Old title")
 	if err := h.rawExec(`DELETE FROM store_meta WHERE key=?`, repoCutoffKey); err != nil {
@@ -980,6 +998,8 @@ func TestProjectionActivationIsAtomic(t *testing.T) {
 // of a projection built under v2 of it, and re-folding would silently replace the
 // newer store's answers with this binary's older ones.
 func TestAProjectionFromANewerWipIsRefused(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	richHistory(h)
 	before := h.snapshotProjection()
@@ -1007,6 +1027,8 @@ func TestAProjectionFromANewerWipIsRefused(t *testing.T) {
 // make a decision about, and the decision it would otherwise default to —
 // "current, nothing to do" — is the one that skips a rebuild the store needs.
 func TestAnUnreadableProjectionVersionIsRefused(t *testing.T) {
+	t.Parallel()
+
 	for _, recorded := range []string{"one", "", "1x", " ", "1.5"} {
 		t.Run(fmt.Sprintf("%q", recorded), func(t *testing.T) {
 			h := newHarness(t)
@@ -1040,6 +1062,8 @@ func TestAnUnreadableProjectionVersionIsRefused(t *testing.T) {
 // to end up with the same schema — because "forward-only, numbered, applied in
 // order" means exactly that the route does not matter.
 func TestTwoMigrationsInOneOpenApplyInOrderUnderOneBackup(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 	reg := through(syntheticV3, syntheticV4)
@@ -1112,6 +1136,8 @@ func TestTwoMigrationsInOneOpenApplyInOrderUnderOneBackup(t *testing.T) {
 }
 
 func TestV8PreservesLegacyDeclarationsWithoutInventingExemptions(t *testing.T) {
+	t.Parallel()
+
 	legacy := append([]migration{}, register[:7]...)
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), legacy, 7)
 	matter := h.matter("legacy-gate", "Done before the prospective mechanism")
@@ -1134,6 +1160,8 @@ func TestV8PreservesLegacyDeclarationsWithoutInventingExemptions(t *testing.T) {
 }
 
 func TestV9RebuildsPreChangeWithholdingWithoutCause(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "wip.db")
 	legacy := append([]migration{}, register[:8]...)
 	h := newHarnessAt(t, path, legacy, 8)
@@ -1164,6 +1192,8 @@ func TestV9RebuildsPreChangeWithholdingWithoutCause(t *testing.T) {
 }
 
 func TestV10RefoldsLegacyBacklogDetailAndDeclineReasonSeparately(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "wip.db")
 	legacy := append([]migration{}, register[:9]...)
 	h := newHarnessAt(t, path, legacy, 9)
@@ -1235,6 +1265,8 @@ func TestV10RefoldsLegacyBacklogDetailAndDeclineReasonSeparately(t *testing.T) {
 }
 
 func TestBacklogDeclinePreservesDetailAcrossLiveRebuildAndReopen(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	entry := h.enterBacklog(BacklogEntered{
 		Provenance: ProvenanceFound,
@@ -1283,6 +1315,8 @@ func TestBacklogDeclinePreservesDetailAcrossLiveRebuildAndReopen(t *testing.T) {
 }
 
 func TestV2RefusesEveryLegacyRunRowWithoutChangingV1(t *testing.T) {
+	t.Parallel()
+
 	for _, state := range []string{"queued", "open", "finished"} {
 		t.Run(state, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1329,6 +1363,8 @@ func TestV2RefusesEveryLegacyRunRowWithoutChangingV1(t *testing.T) {
 // guard replaces the dropped FK, and the one new capability — findings on a
 // backlog entry — works only after the migration.
 func TestBacklogEntryFindingsMigrationWidensContentOwnership(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 

@@ -14,12 +14,12 @@ package readsurface
 
 import (
 	"context"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 )
 
 // fixtureClock is a monotonically-advanceable fake clock.
@@ -34,7 +34,7 @@ func (c *fixtureClock) set(t time.Time) { c.t = t }
 func newFixtureWithClock(t *testing.T, start time.Time) (*fixture, *fixtureClock) {
 	t.Helper()
 	clk := &fixtureClock{t: start}
-	s, err := store.OpenWithClock(filepath.Join(t.TempDir(), "wip.db"), clk.now)
+	s, err := store.OpenWithClock(storetest.FreshStorePath(t), clk.now)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

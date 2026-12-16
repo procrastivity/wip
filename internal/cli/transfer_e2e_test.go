@@ -14,6 +14,7 @@ import (
 
 	"github.com/procrastivity/wip/internal/localtransfer"
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/testenv"
 )
 
@@ -24,7 +25,7 @@ type transferFixture struct {
 
 func makeTransferFixture(t *testing.T, title string, planned bool) transferFixture {
 	t.Helper()
-	f := transferFixture{Path: filepath.Join(t.TempDir(), "wip.db")}
+	f := transferFixture{Path: storetest.FreshStorePath(t)}
 	s, err := store.Open(f.Path)
 	if err != nil {
 		t.Fatal(err)

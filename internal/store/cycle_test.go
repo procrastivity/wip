@@ -219,6 +219,8 @@ func (h *harness) wantCycleThrough(what, blocked, blocker string) {
 // store: what the check answers, what the add-time verb does with that answer, and
 // whether the audit agrees once the edge is in the store by other means.
 func TestWouldCycleRefusesExactlyTheEdgesThatCloseALoop(t *testing.T) {
+	t.Parallel()
+
 	for _, c := range []struct {
 		name string
 		// nodes become Steps in one Matter; elsewhere, Steps in another.
@@ -370,6 +372,8 @@ func TestWouldCycleRefusesExactlyTheEdgesThatCloseALoop(t *testing.T) {
 // A diamond, a hop across a Matter boundary and an edge that was removed are all
 // perfectly ordinary; none of them is a loop, and the audit says so.
 func TestTheAuditReportsNothingInAStoreWithNoLoops(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	g := newDepGraph(h, []string{"a", "b", "c", "d"}, []string{"e"})
 	for _, pair := range [][2]string{{"a", "b"}, {"a", "c"}, {"b", "d"}, {"c", "d"}, {"d", "e"}} {
@@ -387,6 +391,8 @@ func TestTheAuditReportsNothingInAStoreWithNoLoops(t *testing.T) {
 // run — which is the property `doctor` needs, because a report that reshuffles
 // between runs cannot be diffed or acted on.
 func TestTheAuditReportsALoopOnceAndTheSameWayTwice(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	g := newDepGraph(h, []string{"a", "b", "c"}, nil)
 	g.add([2]string{"a", "b"})
@@ -410,6 +416,8 @@ func TestTheAuditReportsALoopOnceAndTheSameWayTwice(t *testing.T) {
 // one loop, the reader would repair it, and the next run would report the next one.
 // See step-06's report.
 func TestTheAuditFindsEveryLoopAndNotOnlyTheFirst(t *testing.T) {
+	t.Parallel()
+
 	for _, c := range []struct {
 		name  string
 		nodes []string
@@ -474,6 +482,8 @@ func TestTheAuditFindsEveryLoopAndNotOnlyTheFirst(t *testing.T) {
 // `dependency.removed` for one of its edges, and what that leaves behind is a
 // tombstoned row and not a shorter table (D44).
 func TestTheAuditReadsOnlyTheLiveEdgeSet(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	g := newDepGraph(h, []string{"a", "b", "c"}, nil)
 	g.add([2]string{"a", "b"})
@@ -522,6 +532,8 @@ func TestTheAuditReadsOnlyTheLiveEdgeSet(t *testing.T) {
 // first also runs against a table full of dead edges the oracle knows nothing
 // about — which is the live-edge-set claim again, for free.
 func TestTheCheckAndTheAuditAgreeWithAnIndependentEnumeration(t *testing.T) {
+	t.Parallel()
+
 	const trials = 120
 
 	names := []string{"a", "b", "c", "d", "e"}

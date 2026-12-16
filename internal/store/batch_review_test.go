@@ -8,6 +8,8 @@ import (
 )
 
 func TestBatchMembershipRejectsClosedInvalidAndDuplicateLeave(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	batch := h.newBatch("membership-review")
 	matter := h.matter("membership-matter", "Membership Matter")
@@ -66,6 +68,8 @@ func TestBatchMembershipRejectsClosedInvalidAndDuplicateLeave(t *testing.T) {
 }
 
 func TestBatchEventPayloadsAreStrictAndKindSafe(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	named := h.newBatch("strict-dismiss")
 	anonymousMatter := h.matter("strict-sweep-matter", "Strict sweep Matter")
@@ -110,6 +114,8 @@ func TestBatchEventPayloadsAreStrictAndKindSafe(t *testing.T) {
 }
 
 func TestBatchSweepRebuildAndReopenPreserveTerminalExecution(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("rebuild-sweep", "Rebuild sweep Matter")
 	named := h.newBatch("persistent-named")

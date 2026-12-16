@@ -169,6 +169,8 @@ func idBelow(t *testing.T, id string) string {
 // only means anything if the *unbroken* row would have been accepted. Otherwise
 // every one of those tests could be passing on a constraint nobody was testing.
 func TestARawRowIsRefusedOnlyForTheFieldUnderTest(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("control", "The control")
@@ -211,6 +213,8 @@ func TestARawRowIsRefusedOnlyForTheFieldUnderTest(t *testing.T) {
 // delete path in this package; the point of the triggers is that there is none
 // outside it either.
 func TestEventsAreAppendOnly(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	log, err := h.Events(h.ctx)
@@ -252,6 +256,8 @@ func TestEventsAreAppendOnly(t *testing.T) {
 // to reconcile — provided ids never repeat and never go backwards, within one
 // command and across commands alike.
 func TestEventIdsAscendStrictly(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("ordering", "Ids ascend")
@@ -303,6 +309,8 @@ func TestEventIdsAscendStrictly(t *testing.T) {
 // event that actually entailed this one, so the chain has a shape and not just a
 // membership.
 func TestALinearCascadePointsAtItsPredecessor(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("cascade", "A linear cascade")
@@ -387,6 +395,8 @@ func TestALinearCascadePointsAtItsPredecessor(t *testing.T) {
 // because they share a command, and each names the origin as its cause because
 // nothing else entailed it.
 func TestUnrelatedSiblingsPointAtTheOrigin(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("siblings", "Unrelated siblings")
@@ -444,6 +454,8 @@ func TestUnrelatedSiblingsPointAtTheOrigin(t *testing.T) {
 // drafts; the substrate refuses one anyway, so a log written by something other
 // than this package is still a log whose chains can be walked backwards.
 func TestACauseNeverPointsForward(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	log, err := h.Events(h.ctx)
@@ -503,6 +515,8 @@ func TestACauseNeverPointsForward(t *testing.T) {
 // add roles with no migration — so the check is the prefix and not the
 // membership.
 func TestActorIsNeverEmptyAndAlwaysPrefixed(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("actors", "Actors are prefixed")
 
@@ -568,6 +582,8 @@ func TestActorIsNeverEmptyAndAlwaysPrefixed(t *testing.T) {
 // the event's own ULID, so the two clocks are one clock by construction and there
 // is no recorded_at to reconcile.
 func TestOccurredAtIsTheIdsOwnTimestamp(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("clocks", "One clock")
@@ -658,6 +674,8 @@ func TestOccurredAtIsTheIdsOwnTimestamp(t *testing.T) {
 // carrying a null repo is a row in a table rather than a special case in code: a
 // Batch keys at no tier (D39, D56).
 func TestTierDimensionsAreAStaticFunctionOfType(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	// A durable event: repo, and nothing else.
@@ -739,6 +757,8 @@ func TestTierDimensionsAreAStaticFunctionOfType(t *testing.T) {
 // around the API. Adding a type in a later phase is one INSERT inside a numbered
 // migration.
 func TestEventTypeIsAForeignKeyIntoTheTaxonomy(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("taxonomy", "Types are data")
@@ -782,6 +802,8 @@ func TestEventTypeIsAForeignKeyIntoTheTaxonomy(t *testing.T) {
 // about the write — but what an event references is `subject`, and that is always
 // a 26-character identity, so a rename or a removal loses no history.
 func TestSubjectMustBeAnIdentity(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("subjects", "Subjects are identities")
 
@@ -816,6 +838,8 @@ func TestSubjectMustBeAnIdentity(t *testing.T) {
 // causation and correlation need no case of their own: they are foreign keys into
 // events(id), so they can only ever name something this rule already admitted.
 func TestIdentitiesAreCrockfordBase32(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	log, err := h.Events(h.ctx)
@@ -899,6 +923,8 @@ func TestIdentitiesAreCrockfordBase32(t *testing.T) {
 // rather than an arbitrary JSON value. A later phase adding a field to a payload
 // is a Go change; a payload that is an array or a scalar has no room for one.
 func TestPayloadIsAJsonObject(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	log, err := h.Events(h.ctx)
@@ -926,6 +952,8 @@ func TestPayloadIsAJsonObject(t *testing.T) {
 }
 
 func TestIndependentlyOpenedWriterRefreshesIdentityFloor(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("shared-writers", "Shared writers")
 	newClock, oldClock := time.Now().Add(time.Hour), time.Now().Add(time.Minute)

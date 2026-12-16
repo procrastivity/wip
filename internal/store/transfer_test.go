@@ -36,6 +36,8 @@ func applyForTest(t *testing.T, h *harness, x *transfer.Snapshot) *TransferRecei
 }
 
 func TestTransferRoundTripOverlapRebuild(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	other := dst.matter("unrelated", "Destination only")
 	dst.write(other, KindBrief, []byte("private destination"))
@@ -167,6 +169,8 @@ func assertNoTransferAuthority(t *testing.T, h *harness) {
 }
 
 func TestTransferCombinedThenSeparate(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("one", "One")
 	entry := src.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Intake"})
@@ -190,6 +194,8 @@ func TestTransferCombinedThenSeparate(t *testing.T) {
 }
 
 func TestTransferPreconditionsAndUnsupported(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("same", "Source")
 	step := src.step(m, "step-01", "Step")
@@ -228,6 +234,8 @@ func TestTransferPreconditionsAndUnsupported(t *testing.T) {
 }
 
 func TestTransferBlobNoOverwriteAndAtomicFailure(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("blob", "Blob")
 	src.write(m, KindBrief, bytes.Repeat([]byte("x"), SpillThreshold+1))
@@ -257,6 +265,8 @@ func TestTransferBlobNoOverwriteAndAtomicFailure(t *testing.T) {
 }
 
 func TestTransferPairingFencedWithoutNetwork(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("one", "One")
 	x := exportForTest(t, src, transfer.Selection{Matters: []string{m}})
@@ -295,6 +305,8 @@ func TestTransferPairingFencedWithoutNetwork(t *testing.T) {
 }
 
 func TestTransferCannotRemapOriginToAnotherRepo(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("one", "One")
 	x := exportForTest(t, src, transfer.Selection{Matters: []string{m}})
@@ -324,6 +336,8 @@ func TestTransferCannotRemapOriginToAnotherRepo(t *testing.T) {
 }
 
 func TestTransferRepoExistenceAndExclusions(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	missing := h.NewID()
 	if _, err := h.TransferInventory(h.ctx, missing); err == nil {
@@ -342,6 +356,8 @@ func TestTransferRepoExistenceAndExclusions(t *testing.T) {
 }
 
 func TestTransferLocalReferenceAndBatchChangesFenceOverlap(t *testing.T) {
+	t.Parallel()
+
 	for _, change := range []string{"reference", "batch", "content"} {
 		t.Run(change, func(t *testing.T) {
 			src, dst := newHarness(t), newHarness(t)
@@ -379,6 +395,8 @@ func TestTransferLocalReferenceAndBatchChangesFenceOverlap(t *testing.T) {
 }
 
 func TestTransferLifecyclesCancellationAndOriginClosure(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	var roots []string
 	for _, state := range []string{"planned", "in-progress", "paused", "done", "canceled"} {
@@ -427,6 +445,8 @@ func TestTransferLifecyclesCancellationAndOriginClosure(t *testing.T) {
 }
 
 func TestTransferV14ScratchPlanSurvivesAdditiveMigration(t *testing.T) {
+	t.Parallel()
+
 	src := newHarness(t)
 	m := src.matter("one", "One")
 	x := exportForTest(t, src, transfer.Selection{Matters: []string{m}})
@@ -467,6 +487,8 @@ func TestTransferV14ScratchPlanSurvivesAdditiveMigration(t *testing.T) {
 }
 
 func TestTransferSourceUnsupportedFamilies(t *testing.T) {
+	t.Parallel()
+
 	for _, family := range []string{"reference", "removal", "replacement", "batch", "delegated"} {
 		t.Run(family, func(t *testing.T) {
 			h := newHarness(t)
@@ -506,6 +528,8 @@ func TestTransferSourceUnsupportedFamilies(t *testing.T) {
 }
 
 func TestTransferReexportBackToNativeOriginRefused(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("one", "One")
 	x := exportForTest(t, src, transfer.Selection{Matters: []string{m}})
@@ -517,6 +541,8 @@ func TestTransferReexportBackToNativeOriginRefused(t *testing.T) {
 }
 
 func TestTransferPreviewClockRollbackAppendRebuild(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("clock", "Clock")
 	src.write(m, KindFindings, []byte("old\n"))
@@ -562,6 +588,8 @@ func TestTransferPreviewClockRollbackAppendRebuild(t *testing.T) {
 }
 
 func TestTransferRenameDescendantCollision(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("root", "Root")
 	stage := src.stage(m, "stage", "Stage")
@@ -598,6 +626,8 @@ func TestTransferRenameDescendantCollision(t *testing.T) {
 }
 
 func TestTransferEffectiveNodeOrder(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("ordered", "Ordered")
 	stage := src.stage(m, "stage", "Stage")
@@ -686,6 +716,8 @@ func TestTransferEffectiveNodeOrder(t *testing.T) {
 }
 
 func TestTransferNoncanonicalContentOrdersReexport(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("orders", "Orders")
 	src.write(m, KindBrief, []byte("brief"))
@@ -719,6 +751,8 @@ func TestTransferNoncanonicalContentOrdersReexport(t *testing.T) {
 }
 
 func TestTransferApplyActor(t *testing.T) {
+	t.Parallel()
+
 	src, dst := newHarness(t), newHarness(t)
 	m := src.matter("actor", "Actor")
 	x := exportForTest(t, src, transfer.Selection{Matters: []string{m}})
@@ -747,6 +781,8 @@ func TestTransferApplyActor(t *testing.T) {
 }
 
 func TestTransferIncomingTiesReexport(t *testing.T) {
+	t.Parallel()
+
 	src, dst, third := newHarness(t), newHarness(t), newHarness(t)
 	m := src.matter("ties", "Ties")
 	low, high := src.NewID(), src.NewID()
@@ -797,6 +833,8 @@ func TestTransferIncomingTiesReexport(t *testing.T) {
 }
 
 func TestTransferImportAliasReexport(t *testing.T) {
+	t.Parallel()
+
 	src, dst, third := newHarness(t), newHarness(t), newHarness(t)
 	m := src.matter("root", "Root")
 	src.step(m, "child", "Child")
@@ -859,6 +897,8 @@ func TestTransferImportAliasReexport(t *testing.T) {
 }
 
 func TestTransferImportAliasDescendantCollision(t *testing.T) {
+	t.Parallel()
+
 	src, dst, older := newHarness(t), newHarness(t), newHarness(t)
 	m := src.matter("root", "Root")
 	x := exportForTest(t, src, transfer.Selection{Matters: []string{m}})

@@ -8,6 +8,8 @@ import (
 )
 
 func TestV1AnonymousBatchRefusesBeforeAnyMigrationDDL(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), baselineRegister(), 1)
 	matter := h.matter("legacy-anon", "Legacy anonymous Matter")
 	batch := h.commitOne(func(_ context.Context, tx *Tx) (Draft, error) {
@@ -36,6 +38,8 @@ func TestV1AnonymousBatchRefusesBeforeAnyMigrationDDL(t *testing.T) {
 }
 
 func TestV2ToV3PreservesLogAndMatchesDirectSchema(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), shipped(), 2)
 	matter := h.matter("v2-to-v3", "V2 to V3 Matter")
 	batch := h.newBatch("v2-to-v3-batch")
@@ -62,6 +66,8 @@ func TestV2ToV3PreservesLogAndMatchesDirectSchema(t *testing.T) {
 }
 
 func TestV2NamedBatchRunAndDispatchMigrateToV3(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), shipped(), 2)
 	matter := h.matter("migrated", "Migrated Matter")
 	batch := h.newBatch("migrated-batch")
@@ -95,6 +101,8 @@ func TestV2NamedBatchRunAndDispatchMigrateToV3(t *testing.T) {
 // replays the event identically, and a rebuild reproduces the migrated
 // projection. The refusal remains for one with members (the test above).
 func TestV1MemberlessAnonymousBatchConvertsToSweptLegacyRow(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), baselineRegister(), 1)
 	richHistory(h)
 	legacy := h.commitOne(func(_ context.Context, tx *Tx) (Draft, error) {

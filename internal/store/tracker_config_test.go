@@ -3,6 +3,8 @@ package store
 import "testing"
 
 func TestTrackerPushLevelResolutionAndValidation(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	want := func(expected TrackerPushLevel) {
 		t.Helper()
@@ -30,6 +32,8 @@ func TestTrackerPushLevelResolutionAndValidation(t *testing.T) {
 }
 
 func TestTrackerPushLevelIsRepoTierConfigAndQueuesNothing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	before, err := h.Events(h.ctx)
 	if err != nil {
@@ -60,6 +64,8 @@ func TestTrackerPushLevelIsRepoTierConfigAndQueuesNothing(t *testing.T) {
 }
 
 func TestTrackerTargetIsOpaqueRepoTierConfigAndQueuesNothing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	before, err := h.Events(h.ctx)
 	if err != nil {
@@ -87,6 +93,8 @@ func TestTrackerTargetIsOpaqueRepoTierConfigAndQueuesNothing(t *testing.T) {
 }
 
 func TestTrackerProjectIsOpaqueRepoTierConfigAndQueuesNothing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	before, err := h.Events(h.ctx)
 	if err != nil {
@@ -114,6 +122,8 @@ func TestTrackerProjectIsOpaqueRepoTierConfigAndQueuesNothing(t *testing.T) {
 }
 
 func TestTrackerCanceledLabelIsOpaqueRepoTierConfigAndQueuesNothing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	before, err := h.Events(h.ctx)
 	if err != nil {

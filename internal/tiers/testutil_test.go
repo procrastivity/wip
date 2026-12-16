@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 )
 
 // newRepo creates a fresh git repo (no remotes) under t's temp dir, at the
@@ -56,7 +57,7 @@ func run(t *testing.T, dir string, args ...string) string {
 // newStore opens a fresh store under t's temp dir.
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

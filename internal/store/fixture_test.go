@@ -42,16 +42,19 @@ type harness struct {
 
 // newHarness opens a store under t.TempDir() and attaches one Repo, one Clone
 // and one main Worktree, so every dimension a P1 event can require is available.
+// The store is a copy of storeTemplate (store_template_test.go), not a fresh
+// build: a test about migrations, backups or Open uses newHarnessAt instead.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	return newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register, latestVersion(register))
+	return newHarnessOver(t, openTemplateCopy(t, filepath.Join(t.TempDir(), "wip.db"), time.Now))
 }
 
 // newHarnessAt is newHarness pinned to a path, a migration register and a target
 // version — the three things step-09 has to control. A migration test has to
 // populate a store under one version and open the same file again under the
 // next, and openAt takes an injectable register precisely so it can do that
-// without the binary shipping a v2 to serve a test.
+// without the binary shipping a v2 to serve a test. It always builds or opens
+// the real file at path; it never uses storeTemplate.
 func newHarnessAt(t *testing.T, path string, reg []migration, target int) *harness {
 	t.Helper()
 
@@ -60,6 +63,13 @@ func newHarnessAt(t *testing.T, path string, reg []migration, target int) *harne
 		t.Fatalf("open store at v%d: %v", target, err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
+	return newHarnessOver(t, s)
+}
+
+// newHarnessOver attaches one Repo, one Clone and one main Worktree to an open
+// store and returns a harness over it.
+func newHarnessOver(t *testing.T, s *Store) *harness {
+	t.Helper()
 
 	h := &harness{Store: s, t: t, ctx: context.Background()}
 	h.Repo = h.attachRepo(RepoAttached{Label: "fixture"})

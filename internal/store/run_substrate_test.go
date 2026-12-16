@@ -7,6 +7,8 @@ import (
 )
 
 func TestRunLifecycleAndMatterDispatchClaim(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("run-matter", "Run substrate")
 	batch := h.commitOne(func(_ context.Context, tx *Tx) (Draft, error) {
@@ -55,6 +57,8 @@ func startRunForTest(h *harness, batch, locator string, matters ...string) strin
 }
 
 func TestRunStartRefusesClosedBatchWithoutWriting(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("closed-batch-matter", "Closed Batch matter")
 	named := h.newBatch("dismissed")
@@ -97,6 +101,8 @@ func TestRunStartRefusesClosedBatchWithoutWriting(t *testing.T) {
 }
 
 func TestRunStartValidatesFrozenSetLocatorAndTaxonomy(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("one", "One")
 	otherMatter := h.matter("two", "Two")
@@ -167,6 +173,8 @@ func TestRunStartValidatesFrozenSetLocatorAndTaxonomy(t *testing.T) {
 }
 
 func TestRunTransitionsValidateOwnershipAndStandDownAcrossClones(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("transition", "Transition")
 	batch := h.newBatch("transitions")
@@ -223,6 +231,8 @@ func TestRunTransitionsValidateOwnershipAndStandDownAcrossClones(t *testing.T) {
 }
 
 func TestP2DispatchClaimReleaseAndCrossCloneContention(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("claimed", "Claimed")
 	otherMatter := h.matter("free", "Free")
@@ -295,6 +305,8 @@ func TestP2DispatchClaimReleaseAndCrossCloneContention(t *testing.T) {
 }
 
 func TestRunProjectionRebuildAndRestartPreserveOpenClaim(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("restart", "Restart")
 	batch := h.newBatch("restart")

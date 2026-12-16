@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 )
 
@@ -42,7 +42,7 @@ func setupStartTransitionCLI(t *testing.T, seam *startTransitionSeam) (*tracker.
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
 
-	dbPath := filepath.Join(t.TempDir(), "wip.db")
+	dbPath := storetest.FreshStorePath(t)
 	t.Setenv("WIP_DB_PATH", dbPath)
 	providers := tracker.NewRegistry()
 	providers.Register("guarded", func(tracker.FactoryInput) (tracker.Seam, error) { return seam, nil })

@@ -20,6 +20,8 @@ func wantTrackerReferences(t *testing.T, h *harness, matter string, want ...stri
 }
 
 func TestTrackerReferencesAreAMatterOwnedSet(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("reference-set", "Reference set")
 	step := h.step(matter, "step-01", "A child")
@@ -67,6 +69,8 @@ func TestTrackerReferencesAreAMatterOwnedSet(t *testing.T) {
 }
 
 func TestTrackerAggregateReadsSharedReferenceLifecycle(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	completed := h.matter("completed-share", "Completed share")
 	live := h.matter("live-share", "Live share")
@@ -106,6 +110,8 @@ func TestTrackerAggregateReadsSharedReferenceLifecycle(t *testing.T) {
 }
 
 func TestTrackerAggregateRequiresCanonicalMatterSeal(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if err := h.DeclareGate(h.ctx, h.Repo, "reviewed-local", ScaleMatter); err != nil {
 		t.Fatal(err)
@@ -127,6 +133,8 @@ func TestTrackerAggregateRequiresCanonicalMatterSeal(t *testing.T) {
 }
 
 func TestTrackerReferenceEventsRefuseChildrenWithoutAnEvent(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("children-are-inert", "Children are inert")
 	step := h.step(matter, "step-01", "A child")
@@ -142,6 +150,8 @@ func TestTrackerReferenceEventsRefuseChildrenWithoutAnEvent(t *testing.T) {
 }
 
 func TestBacklogDelegationCreatesOneDurableStubAndCreationEntry(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	entry := h.enterBacklog(BacklogEntered{
 		Provenance: ProvenanceFound,
@@ -204,6 +214,8 @@ func TestBacklogDelegationCreatesOneDurableStubAndCreationEntry(t *testing.T) {
 }
 
 func TestTrackerItemCreatedRetiresDelegatedStubAfterConfirmation(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	entry := h.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Send outward"})
 	outbox := h.NewID()
@@ -253,6 +265,8 @@ func TestTrackerItemCreatedRetiresDelegatedStubAfterConfirmation(t *testing.T) {
 }
 
 func TestCreationReferenceRecoveredOnProjectionUpgrade(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register[:19], 19)
 	entry := h.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Previously delivered"})
 	outbox := h.NewID()
@@ -284,6 +298,8 @@ func TestCreationReferenceRecoveredOnProjectionUpgrade(t *testing.T) {
 }
 
 func TestOutboxLifecycleIsEventProjectedAndRetryPreservesIdentity(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	entry := h.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Deliver once"})
 	outbox := h.NewID()
@@ -357,6 +373,8 @@ func TestOutboxLifecycleIsEventProjectedAndRetryPreservesIdentity(t *testing.T) 
 }
 
 func TestOutboxDeclineAndLocalWithholdingDoNotCountAttempts(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	newEntry := func(title string) string {
 		t.Helper()
@@ -383,6 +401,8 @@ func TestOutboxDeclineAndLocalWithholdingDoNotCountAttempts(t *testing.T) {
 }
 
 func TestOutboxLifecycleRefusalsAppendNoEvent(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	unknown := h.NewID()
 	for _, draft := range []Draft{
@@ -429,6 +449,8 @@ func TestOutboxLifecycleRefusalsAppendNoEvent(t *testing.T) {
 }
 
 func TestV7MigratesExistingOutboxRowsLosslessly(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "wip.db")
 	h := newHarnessAt(t, path, register[:6], 6)
 	entry := h.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Queued before v7"})
@@ -446,6 +468,8 @@ func TestV7MigratesExistingOutboxRowsLosslessly(t *testing.T) {
 }
 
 func TestTrackerStatePushAdvancesAnApprovedEntryAndNeverRegresses(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("push-record", "Push record")
 	insertApproved := func(ref string) string {
@@ -522,6 +546,8 @@ func TestTrackerStatePushAdvancesAnApprovedEntryAndNeverRegresses(t *testing.T) 
 }
 
 func TestObservedTrackerStateReconstructionAndTerminalProtection(t *testing.T) {
+	t.Parallel()
+
 	for _, terminal := range []TrackerDisposition{TrackerCompleted, TrackerCanceled} {
 		t.Run(string(terminal), func(t *testing.T) {
 			h := newHarness(t)
@@ -603,6 +629,8 @@ func TestObservedTrackerStateReconstructionAndTerminalProtection(t *testing.T) {
 }
 
 func TestTrackerEventsDecodeStrictPayloads(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	entry := h.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Strict"})
 	err := h.commitError(func(context.Context, *Tx) ([]Draft, error) {
@@ -614,6 +642,8 @@ func TestTrackerEventsDecodeStrictPayloads(t *testing.T) {
 }
 
 func TestV5RefusesUnreconstructableProvisionalOutboxRows(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "wip.db")
 	h := newHarnessAt(t, path, register[:4], 4)
 	matter := h.matter("legacy-outbox", "Legacy outbox")

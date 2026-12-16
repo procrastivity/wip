@@ -23,6 +23,8 @@ func openTestStore(t *testing.T) *Store {
 // the v1 baseline applies, the taxonomy is seeded, and the projection version is
 // recorded.
 func TestFreshStoreOpensAtTheBaselineVersion(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	s := openTestStore(t)
 

@@ -2,11 +2,11 @@ package writesurface
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/runlock"
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 )
 
 func TestStandDownReapsDispatchAcrossKnownCloneAtomically(t *testing.T) {
@@ -163,7 +163,7 @@ type runFixture struct {
 
 func newRunFixture(t *testing.T) *runFixture {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

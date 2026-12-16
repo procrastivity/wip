@@ -26,6 +26,8 @@ func preV13Register() []migration { return append([]migration{}, register[:12]..
 // synthetic events under `system:migration`, and folding them reproduces the
 // pre-migration state exactly.
 func TestEventedConfigMigrationMintsSyntheticHistoryReproducingEveryRow(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 
@@ -193,6 +195,8 @@ func TestEventedConfigMigrationMintsSyntheticHistoryReproducingEveryRow(t *testi
 // rejectLegacyRuns/rejectLegacyBatches precedent — and must leave the
 // pre-migration store untouched.
 func TestEventedConfigMigrationRefusesAWrongScaleExemption(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wip.db")
 
@@ -244,6 +248,8 @@ func TestEventedConfigMigrationRefusesAWrongScaleExemption(t *testing.T) {
 // removed. gate_exemptions rows are never pruned when their node is
 // tombstoned, so this is also a real pre-v13 shape and not a contrived one.
 func TestEventedConfigMigrationRefusesATombstonedExemption(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), preV13Register(), 12)
 	if err := h.DeclareGate(h.ctx, h.Repo, "verified", ScaleStep); err != nil {
 		t.Fatalf("legacy DeclareGate: %v", err)

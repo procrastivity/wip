@@ -472,6 +472,8 @@ func (h *harness) hasProjectionTable(table string) bool {
 // otherwise — a snapshot that read no columns, or compared nothing, would make
 // every one of them pass.
 func TestTheProjectionSnapshotNoticesADifference(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("control", "The control")
 
@@ -519,6 +521,8 @@ func TestTheProjectionSnapshotNoticesADifference(t *testing.T) {
 // acquired state from somewhere other than an event, which under D61 is the one
 // thing that must not be possible.
 func TestRebuildReproducesTheProjectionColumnForColumn(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	richHistory(h)
 
@@ -550,6 +554,8 @@ func TestRebuildReproducesTheProjectionColumnForColumn(t *testing.T) {
 // row names is an event *about* that row, because amendment is legitimately not
 // one-event-one-row — and then asserts the fold puts every column back.
 func TestRebuildRestoresACorruptedProjection(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	running := richHistory(h)
 	sound := h.snapshotProjection()
@@ -585,6 +591,8 @@ func TestRebuildRestoresACorruptedProjection(t *testing.T) {
 // exemptions are what sealing is computed from, so one dropped would silently
 // un-seal a Matter.
 func TestRebuildReconstructsGateConfigurationFromTheLog(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	richHistory(h)
 
@@ -637,6 +645,8 @@ func TestRebuildReconstructsGateConfigurationFromTheLog(t *testing.T) {
 // delete guards down for the length of its transaction, and this asserts that
 // standing-down does not extend to the events.
 func TestRebuildLeavesTheLogAlone(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	richHistory(h)
 
@@ -683,6 +693,8 @@ func TestRebuildLeavesTheLogAlone(t *testing.T) {
 // them really got its triggers — and, more usefully, that a table added to
 // projectionTables later without guards fails here.
 func TestEveryProjectionTableCarriesItsGuards(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	want := map[string]string{}
@@ -731,6 +743,8 @@ func TestEveryProjectionTableCarriesItsGuards(t *testing.T) {
 // Both assertions have to go around the API, because applyEvent is built so that
 // neither is reachable through it.
 func TestAProjectionRowIsBornByOneEventAndOnlyEverAdvances(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("guarded", "A guarded row")
@@ -787,6 +801,8 @@ func TestAProjectionRowIsBornByOneEventAndOnlyEverAdvances(t *testing.T) {
 // mutable attribute nothing in the log references. So four columns are frozen and
 // the fifth is not, and the trigger is where that asymmetry is stated.
 func TestANodesIdentityIsImmutableButItsLocatorIsNot(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("identity", "Identity")
@@ -826,6 +842,8 @@ func TestANodesIdentityIsImmutableButItsLocatorIsNot(t *testing.T) {
 // database can check — a deletion has to say, in the same transaction, that it is
 // a rebuild.
 func TestAProjectionRowMayNotBeDeletedOutsideARebuild(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	richHistory(h)
 
@@ -903,6 +921,8 @@ func TestAProjectionRowMayNotBeDeletedOutsideARebuild(t *testing.T) {
 // branch of the switch it reached. A type added to the taxonomy without a rule
 // therefore fails here on the day it is added, with no list for anybody to forget.
 func TestApplyEventIsTotalOverTheRegisteredTaxonomy(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	const noRule = "no projection rule"
@@ -949,6 +969,8 @@ func TestApplyEventIsTotalOverTheRegisteredTaxonomy(t *testing.T) {
 // not "the rule is missing" but "the whole projection is byte-identical either
 // side of one".
 func TestRenderPerformedProjectsNothingByDesign(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	running := richHistory(h)
 

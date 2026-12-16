@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tiers"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -694,7 +695,7 @@ func TestColdStart_Excluded_ChooseNextRemovedEmptyLists(t *testing.T) {
 func agedSealedRepo(t *testing.T, title string) (dir string, dbEnv []string, locator string) {
 	t.Helper()
 	dir = newGitRepo(t, "aged")
-	dbPath := filepath.Join(t.TempDir(), "wip.db")
+	dbPath := storetest.FreshStorePath(t)
 	dbEnv = []string{"WIP_DB_PATH=" + dbPath}
 
 	backdated := time.Now().Add(-30 * 24 * time.Hour)

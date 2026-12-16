@@ -100,19 +100,12 @@ func (h *harness) blobPathOf(id string) string {
 
 func newHarnessWithClock(t *testing.T, now func() time.Time) *harness {
 	t.Helper()
-	s, err := openAt(filepath.Join(t.TempDir(), "wip.db"), register, latestVersion(register), now)
-	if err != nil {
-		t.Fatalf("open store with clock: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	h := &harness{Store: s, t: t, ctx: context.Background()}
-	h.Repo = h.attachRepo(RepoAttached{Label: "fixture"})
-	h.Clone = h.attachClone(CloneAttached{Repo: h.Repo, GitCommonDir: "/tmp/fixture/.git", Label: "main"})
-	h.Worktree = h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone})
-	return h
+	return newHarnessOver(t, openTemplateCopy(t, filepath.Join(t.TempDir(), "wip.db"), now))
 }
 
 func TestContentSegmentsExposeBirthEventTimestamp(t *testing.T) {
+	t.Parallel()
+
 	pinned := time.Date(2026, 9, 17, 9, 8, 7, 654321000, time.FixedZone("source", -4*60*60))
 	h := newHarnessWithClock(t, func() time.Time { return pinned })
 	node := h.matter("finding-time", "Finding time")
@@ -135,6 +128,8 @@ func TestContentSegmentsExposeBirthEventTimestamp(t *testing.T) {
 }
 
 func TestStoreContentConcatenatesFindingSegmentsWithoutDelimiters(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	node := h.matter("finding-bytes", "Finding bytes")
 	for _, payload := range [][]byte{[]byte("first"), []byte("second\n"), []byte("third\n\n")} {
@@ -183,6 +178,8 @@ func (h *harness) rawContentInsert(what, want, node string, bytesArg, blobRef an
 // kind/type guard (below) is the other; together they make the combination
 // unexpressible rather than merely unusual.
 func TestACreateOnceKindIsOneRowAndFindingsAccumulate(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("content", "A Matter with prose")
 	step := h.step(matter, "step-01", "A Step with a body")
@@ -342,6 +339,8 @@ func TestACreateOnceKindIsOneRowAndFindingsAccumulate(t *testing.T) {
 // that only checked *some* error came back would pass just as happily if the verb
 // had grown a lookup, or if an unrelated guard fired first.
 func TestASecondCreateOnceSegmentIsRefusedByTheCreateOnceIndex(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("once", "A Matter written once")
 	other := h.matter("elsewhere", "A Matter with its own prose")
@@ -415,6 +414,8 @@ func TestASecondCreateOnceSegmentIsRefusedByTheCreateOnceIndex(t *testing.T) {
 // kind, ordered by identity, and empty when there is nothing — because absence of
 // prose is a fact about the node and not a failure of the reader.
 func TestFindingsAccumulateAndNoContentLeaksAcrossKindsOrNodes(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("findings", "A Matter that accumulates findings")
 	first := h.step(matter, "step-01", "The Step that finds things")
@@ -484,6 +485,8 @@ func (h *harness) backlogEntry(title string) string {
 // on a node, while the three create-once kinds stay node-only — refused by the
 // projection, which is the FK's replacement and runs on the rebuild path too.
 func TestFindingsAttachToABacklogEntryAndCreateOnceKindsDoNot(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	entry := h.backlogEntry("An entry that accumulates triage notes")
 
@@ -528,6 +531,8 @@ func TestFindingsAttachToABacklogEntryAndCreateOnceKindsDoNot(t *testing.T) {
 // The boundary is asserted from both sides because "above" is the documented word
 // and off-by-one there would silently move every 1 MiB Brief out of the database.
 func TestContentAtTheThresholdStaysInStoreAndAboveItSpills(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("spill", "A Matter with an ingested log")
 	edge := h.step(matter, "step-01", "A Step whose body is exactly at the threshold")
@@ -628,6 +633,8 @@ func TestContentAtTheThresholdStaysInStoreAndAboveItSpills(t *testing.T) {
 // read verifies both. The failure this rules out is the quiet one: a reader handed
 // a truncated Brief, or an empty one, and told nothing.
 func TestAMissingOrCorruptBlobIsReportedNeverSilentlyShort(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("corrupt", "A Matter whose sidecar file goes wrong")
 	step := h.step(matter, "step-01", "A Step with an ingested log")
@@ -726,6 +733,8 @@ func TestAMissingOrCorruptBlobIsReportedNeverSilentlyShort(t *testing.T) {
 //     TestAMissingOrCorruptBlobIsReportedNeverSilentlyShort, and again at the end
 //     here).
 func TestRebuildReproducesTheContentTableIncludingASpilledRow(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("rebuilt", "A Matter whose content is rebuilt")
 	step := h.step(matter, "step-01", "A Step with prose and an ingested log")
@@ -802,6 +811,8 @@ func TestRebuildReproducesTheContentTableIncludingASpilledRow(t *testing.T) {
 // whatever the log happens to hold, so its guards are what stands between a
 // malformed payload and a content row the store cannot read back.
 func TestInsertContentRefusesAPayloadItCouldNotHaveProduced(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	node := h.matter("guards", "A Matter whose payloads are hand-built")
 	prose := []byte("some prose")
@@ -911,6 +922,8 @@ func TestInsertContentRefusesAPayloadItCouldNotHaveProduced(t *testing.T) {
 // kind of addition that looks harmless in a diff and quietly gives prose two
 // sources of truth.
 func TestNothingReadsContentBackInFromAFile(t *testing.T) {
+	t.Parallel()
+
 	// The functions in this package that may read a file, and why.
 	allowed := map[string]string{
 		"SegmentBytes":        "resolves a spilled segment from the sidecar file the store itself wrote",

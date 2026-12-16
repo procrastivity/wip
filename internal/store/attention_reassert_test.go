@@ -22,6 +22,8 @@ func attentionEventsOfType(t *testing.T, h *harness, typ string) []Event {
 }
 
 func TestReassertAttentionResendsCursorAtNextRevision(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	m := h.matter("reasserted", "Reasserted")
 	h.commit(Draft{Type: TypeCursorMoved, Subject: h.Worktree, Payload: CursorMoved{Node: m}})
@@ -73,6 +75,8 @@ func TestReassertAttentionResendsCursorAtNextRevision(t *testing.T) {
 }
 
 func TestReassertAttentionWithoutCursorWritesNothing(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	m := h.matter("cleared", "Cleared")
 	before, err := h.Events(h.ctx)
@@ -104,6 +108,8 @@ func TestReassertAttentionWithoutCursorWritesNothing(t *testing.T) {
 }
 
 func TestReassertAttentionRefusesBadRequests(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	m := h.matter("refused", "Refused")
 	h.commit(Draft{Type: TypeCursorMoved, Subject: h.Worktree, Payload: CursorMoved{Node: m}})
@@ -123,6 +129,8 @@ func TestReassertAttentionRefusesBadRequests(t *testing.T) {
 }
 
 func TestReassertAttentionBeforeV17IsNoOp(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register[:16], 16)
 	m := h.matter("old", "Old")
 	h.commit(Draft{Type: TypeCursorMoved, Subject: h.Worktree, Payload: CursorMoved{Node: m}})

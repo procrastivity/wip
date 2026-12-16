@@ -20,6 +20,8 @@ import (
 // but an event.
 
 func TestConfigSetFoldsAndTheLogKeepsEveryValue(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	first := h.setConfig(TrackerPushLevelKey, string(TrackerPushBoundary))
@@ -66,6 +68,8 @@ func TestConfigSetFoldsAndTheLogKeepsEveryValue(t *testing.T) {
 }
 
 func TestConfigSetRefusesAKeylessOrMisdirectedWrite(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("elsewhere", "Not a Repo")
 
@@ -88,6 +92,8 @@ func TestConfigSetRefusesAKeylessOrMisdirectedWrite(t *testing.T) {
 // fold logic, and it means a snapshot cannot silently change meaning when the
 // completion predicate does.
 func TestGateDeclaredCarriesItsExemptionSnapshotExplicitly(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	// A Matter that sealed under the empty declaration set: the declaration below
@@ -140,6 +146,8 @@ func TestGateDeclaredCarriesItsExemptionSnapshotExplicitly(t *testing.T) {
 }
 
 func TestGateDeclaredRefusesASecondDeclarationOrAMisshapenSnapshot(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("bound", "A Matter")
 	h.start(matter)
@@ -207,6 +215,8 @@ func TestGateDeclaredRefusesASecondDeclarationOrAMisshapenSnapshot(t *testing.T)
 }
 
 func TestGateDeclaredIsScopedToItsOwnRepo(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	other := h.attachRepo(RepoAttached{Label: "other"})
 	elsewhere := h.with(Env{Repo: other, Clone: h.Clone, Worktree: h.Worktree}).
@@ -224,6 +234,8 @@ func TestGateDeclaredIsScopedToItsOwnRepo(t *testing.T) {
 }
 
 func TestGateExemptionRepairedFoldsIdempotentlyAgainstItsDeclaration(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("legacy", "Sealed before v8 could snapshot it")
 	h.start(matter)
@@ -270,6 +282,8 @@ func TestGateExemptionRepairedFoldsIdempotentlyAgainstItsDeclaration(t *testing.
 // can clear one of these tables by mistake — only a rebuild may, and a rebuild
 // can put it back.
 func TestTheConfigTablesCarryTheProjectionDeleteGuard(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("guarded", "A Matter")
 	h.start(matter)

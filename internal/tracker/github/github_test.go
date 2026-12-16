@@ -9,12 +9,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -448,7 +448,7 @@ func TestFlushRejectsMismatchedStatePatchResponsesWithoutRecordingPush(t *testin
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx := context.Background()
-			path := filepath.Join(t.TempDir(), "wip.db")
+			path := storetest.FreshStorePath(t)
 			s, err := store.Open(path)
 			if err != nil {
 				t.Fatal(err)
@@ -522,7 +522,7 @@ func TestConvergenceRetainsLeaseForSubsequentStateDelivery(t *testing.T) {
 			for _, drift := range []bool{false, true} {
 				t.Run(fmt.Sprintf("prior-push=%t/rebuild=%t/drift=%t", priorPush, rebuild, drift), func(t *testing.T) {
 					ctx := context.Background()
-					s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+					s, err := store.Open(storetest.FreshStorePath(t))
 					if err != nil {
 						t.Fatal(err)
 					}

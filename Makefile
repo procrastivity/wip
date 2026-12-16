@@ -44,12 +44,8 @@ test:
 	go test ./...
 
 # -race needs cgo, so set it here: CI may export CGO_ENABLED=0 for every job.
-# -timeout is per package. internal/store runs its tests serially and takes
-# about 30 minutes under -race on a GitHub runner, three times go test's
-# default of 10 minutes. Keep this below the unstable job's timeout-minutes,
-# so a hung test panics with a stack dump before the runner kills the job.
 race:
-	CGO_ENABLED=1 go test -race -timeout 60m ./...
+	CGO_ENABLED=1 go test -race ./...
 
 test-registration:
 	PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_*.py' -v

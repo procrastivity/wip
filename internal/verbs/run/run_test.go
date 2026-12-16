@@ -2,11 +2,11 @@ package run
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/runlock"
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 )
 
 func TestRunOutputDerivesOwnershipAndLivenessIndependently(t *testing.T) {
@@ -89,7 +89,7 @@ type readFixture struct {
 func newReadFixture(t *testing.T) readFixture {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}

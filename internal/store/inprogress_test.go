@@ -99,6 +99,8 @@ func (h *harness) queryPlan(query string) []string {
 // term and creation order therefore comes back for free; and no sight of
 // `events`, because this answer is never a replay.
 func TestInProgressIsAnIndexSeek(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	// A store with rows in it: SQLite plans against what it knows, and a plan for
@@ -160,6 +162,8 @@ func TestInProgressIsAnIndexSeek(t *testing.T) {
 // down rather than under way, and Done and Canceled are over — three different
 // ways of not being the answer to the founding question.
 func TestInProgressTracksEveryLifecycleMoveAtEveryScale(t *testing.T) {
+	t.Parallel()
+
 	for _, scale := range []Scale{ScaleMatter, ScaleStage, ScaleStep} {
 		t.Run(string(scale), func(t *testing.T) {
 			h := newHarness(t)
@@ -210,6 +214,8 @@ func TestInProgressTracksEveryLifecycleMoveAtEveryScale(t *testing.T) {
 // in progress under a Matter that is Done, a Matter is in progress with nothing
 // under it started, and the answer holds both without preferring either.
 func TestInProgressIsPerNodeAndNotPerMatter(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	done := h.matter("done", "A Matter that was finished with work still under it")
@@ -246,6 +252,8 @@ func TestInProgressIsPerNodeAndNotPerMatter(t *testing.T) {
 // what "never an ad-hoc replay" means, and exactly why `Rebuild` is the repair:
 // the log is still the source of truth, and folding it again puts the answer back.
 func TestInProgressReadsTheProjectionAndNotTheLog(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	started := h.matter("started", "A Matter that was really started")
@@ -289,6 +297,8 @@ func TestInProgressReadsTheProjectionAndNotTheLog(t *testing.T) {
 // second event is refused must leave neither the event nor the row it would have
 // moved, or the answer would report work nobody ever started.
 func TestARefusedCommandLeavesTheAnswerAlone(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	matter := h.matter("atomic", "A Matter started inside a command that was refused")
@@ -324,6 +334,8 @@ func TestARefusedCommandLeavesTheAnswerAlone(t *testing.T) {
 // state per identity. It is the answer invariant 2 forbids computing per query,
 // which is precisely what makes it worth comparing against.
 func TestInProgressAgreesWithAFoldOfTheLog(t *testing.T) {
+	t.Parallel()
+
 	const moves = 240
 
 	h := newHarness(t)

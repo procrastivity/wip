@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tiers"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -52,7 +53,7 @@ func run(t *testing.T, dir string, args ...string) string {
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -78,7 +79,7 @@ func setup(t *testing.T) (*store.Store, string, Current) {
 
 func setupWithClock(t *testing.T, clock func() time.Time) (*store.Store, string, Current) {
 	t.Helper()
-	s, err := store.OpenWithClock(filepath.Join(t.TempDir(), "wip.db"), clock)
+	s, err := store.OpenWithClock(storetest.FreshStorePath(t), clock)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

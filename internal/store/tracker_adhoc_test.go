@@ -46,6 +46,8 @@ func (h *harness) proposeAdhoc(p TrackerAdhocProposed) Event {
 // nullability the v7 CHECK demands and the provider-facing payload the adapters
 // read.
 func TestAdhocProposalsQueueOneCandidatePerKind(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	created := h.proposeAdhoc(TrackerAdhocProposed{
@@ -141,6 +143,8 @@ func TestAdhocProposalsQueueOneCandidatePerKind(t *testing.T) {
 // must not suppress it. The human boundary for an ad-hoc proposal is outbox
 // approve (D15), not the repo's ambient push policy.
 func TestAdhocProposalsQueueRegardlessOfPushLevel(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	if _, err := h.SetTrackerPushLevel(h.ctx, h.Repo, string(TrackerPushOff)); err != nil {
 		t.Fatalf("set push-level off: %v", err)
@@ -159,6 +163,8 @@ func TestAdhocProposalsQueueRegardlessOfPushLevel(t *testing.T) {
 // operator's state proposal from one a Matter's lifecycle produced, because
 // there is nothing different about them to tell.
 func TestAdhocStateCandidateIsByteIdenticalToALifecycleOne(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("shared", "A Matter that shares a reference")
 	h.start(matter)
@@ -185,6 +191,8 @@ func TestAdhocStateCandidateIsByteIdenticalToALifecycleOne(t *testing.T) {
 // fold runs inside the command's transaction, so a refused proposal leaves no
 // event and no row.
 func TestAdhocProposalsRefuseEveryMalformedPerKindPayload(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	matter := h.matter("not-the-repo", "A node, which a proposal is never about")
 
@@ -296,6 +304,8 @@ func TestAdhocProposalsRefuseEveryMalformedPerKindPayload(t *testing.T) {
 // derived from its event and nothing else, so folding the same log again has to
 // put back the same identity, the same idempotency key and the same NULL ref.
 func TestAdhocCandidatesAreDeterministicAcrossRebuildAndReopen(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	// A full log underneath, so the ad-hoc rows are folded in among everything
 	// else rather than alone. richHistory binds GH-18 to a live Matter, which
@@ -346,6 +356,8 @@ func TestAdhocCandidatesAreDeterministicAcrossRebuildAndReopen(t *testing.T) {
 // one delegated from a backlog entry, one authored out of nothing — and
 // confirming either must move exactly what belongs to it.
 func TestAnAdhocCreateTouchesNoBacklogRow(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 	entry := h.enterBacklog(BacklogEntered{Provenance: ProvenanceIntake, Title: "Delegated outward"})
 	delegated := h.NewID()
@@ -403,6 +415,8 @@ func TestAnAdhocCreateTouchesNoBacklogRow(t *testing.T) {
 // opens, gains one taxonomy row and nothing else, and can then express a
 // proposal it could not express a moment earlier.
 func TestV14AddsTheAdhocTypeToAnExistingStore(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "wip.db")
 	preV14 := append([]migration{}, register[:13]...)
 	h := newHarnessAt(t, path, preV14, 13)

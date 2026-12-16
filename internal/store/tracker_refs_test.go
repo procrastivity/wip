@@ -46,6 +46,8 @@ func (h *harness) wantRepoReferences(what, repo string, want ...string) []Matter
 // claim: one row per live membership, ordered by the event that made it, with
 // both names of the Matter on it.
 func TestRepoTrackerReferencesListEveryLiveBindingInBirthOrder(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	first := h.matter("first-matter", "First matter")
@@ -98,6 +100,8 @@ func TestRepoTrackerReferencesListEveryLiveBindingInBirthOrder(t *testing.T) {
 // reference-row-only read would miss: removing a Matter appends no reference
 // event, so nothing about the membership row changes.
 func TestRepoTrackerReferencesDropARemovedMattersBindings(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	kept := h.matter("kept", "A Matter that stays")
@@ -129,6 +133,8 @@ func TestRepoTrackerReferencesDropARemovedMattersBindings(t *testing.T) {
 // and the empty answer, which is a legitimate steady state rather than an
 // absence.
 func TestRepoTrackerReferencesAreScopedToOneRepo(t *testing.T) {
+	t.Parallel()
+
 	h := newHarness(t)
 
 	otherRepo := h.attachRepo(RepoAttached{Label: "other"})
@@ -171,6 +177,8 @@ func TestRepoTrackerReferencesAreScopedToOneRepo(t *testing.T) {
 // gate. A v4 store has no tracker_references table, so the read answers empty
 // instead of failing on a missing table — the same contract Outbox keeps.
 func TestRepoTrackerReferencesAreEmptyBeforeTheTrackerSubstrate(t *testing.T) {
+	t.Parallel()
+
 	h := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register[:4], 4)
 	h.matter("pre-tracker", "A Matter older than the substrate")
 

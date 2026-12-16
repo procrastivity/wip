@@ -11,6 +11,7 @@ import (
 	"github.com/procrastivity/wip/internal/readsurface"
 	"github.com/procrastivity/wip/internal/render"
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tiers"
 	"github.com/procrastivity/wip/internal/writesurface"
 )
@@ -62,7 +63,7 @@ func initAt(t *testing.T, s *store.Store, dir string) render.Current {
 // setup opens a store and inits the main worktree of a fresh repo.
 func setup(t *testing.T) (*store.Store, string, render.Current) {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "wip.db"))
+	s, err := store.Open(storetest.FreshStorePath(t))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

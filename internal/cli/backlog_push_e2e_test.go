@@ -9,11 +9,11 @@ package cli_test
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 )
 
@@ -43,7 +43,7 @@ func backlogPushRepo(t *testing.T, name string) (string, *tracker.Registry, *cou
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	dbPath := filepath.Join(t.TempDir(), "wip.db")
+	dbPath := storetest.FreshStorePath(t)
 	t.Setenv("WIP_DB_PATH", dbPath)
 
 	seam := &countingSeam{}
