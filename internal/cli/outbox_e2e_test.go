@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 )
 
@@ -118,7 +118,7 @@ func TestOutboxTargetIsOpaqueLazyConfigAndReachesFlushFactory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	dbPath := filepath.Join(t.TempDir(), "wip.db")
+	dbPath := storetest.FreshStorePath(t)
 	t.Setenv("WIP_DB_PATH", dbPath)
 
 	reader := &cliAlignmentReader{states: map[string]tracker.LiveState{}}
@@ -190,7 +190,7 @@ func TestOutboxProjectIsLazyConfigAndReachesFlushFactory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	dbPath := filepath.Join(t.TempDir(), "wip.db")
+	dbPath := storetest.FreshStorePath(t)
 	t.Setenv("WIP_DB_PATH", dbPath)
 
 	reader := &cliAlignmentReader{states: map[string]tracker.LiveState{}}
@@ -262,7 +262,7 @@ func TestOutboxCanceledLabelIsLazyConfigAndReachesFlushFactory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	dbPath := filepath.Join(t.TempDir(), "wip.db")
+	dbPath := storetest.FreshStorePath(t)
 	t.Setenv("WIP_DB_PATH", dbPath)
 
 	reader := &cliAlignmentReader{states: map[string]tracker.LiveState{}}

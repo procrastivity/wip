@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	"github.com/procrastivity/wip/internal/cli"
 	"github.com/procrastivity/wip/internal/iostreams"
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 )
 
@@ -55,7 +55,7 @@ func TestPostSealAlignmentThroughFinishAndFinalGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	t.Setenv("WIP_DB_PATH", filepath.Join(t.TempDir(), "wip.db"))
+	t.Setenv("WIP_DB_PATH", storetest.FreshStorePath(t))
 
 	reader := &cliAlignmentReader{states: map[string]tracker.LiveState{
 		"R-behind": {Class: tracker.LiveActive, Display: "In Progress", Lease: "lease-1"},
@@ -126,7 +126,7 @@ func TestPostSealAlignmentReadsAtPushOffAndBackendNoneIsNonfatal(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	t.Setenv("WIP_DB_PATH", filepath.Join(t.TempDir(), "wip.db"))
+	t.Setenv("WIP_DB_PATH", storetest.FreshStorePath(t))
 
 	reader := &cliAlignmentReader{states: map[string]tracker.LiveState{
 		"R-off":     {Class: tracker.LiveActive, Display: "In Progress", Lease: "lease-off"},
@@ -213,7 +213,7 @@ func TestRrulerReplayAlreadyDoneIssueProducesNoCloseOffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	t.Setenv("WIP_DB_PATH", filepath.Join(t.TempDir(), "wip.db"))
+	t.Setenv("WIP_DB_PATH", storetest.FreshStorePath(t))
 
 	reader := &cliAlignmentReader{states: map[string]tracker.LiveState{
 		"BDS-132": {Class: tracker.LiveCompleted, Display: "Done", Lease: "2026-08-20T13:48:49Z"},

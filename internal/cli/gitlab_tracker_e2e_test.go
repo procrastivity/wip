@@ -6,12 +6,12 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 	gitlabtracker "github.com/procrastivity/wip/internal/tracker/gitlab"
 )
@@ -157,7 +157,7 @@ func chdirToGitRepo(t *testing.T, name string) (dir, dbPath string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	dbPath = filepath.Join(t.TempDir(), "wip.db")
+	dbPath = storetest.FreshStorePath(t)
 	t.Setenv("WIP_DB_PATH", dbPath)
 	return dir, dbPath
 }

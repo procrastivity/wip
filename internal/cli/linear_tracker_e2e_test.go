@@ -6,12 +6,12 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/procrastivity/wip/internal/store"
+	"github.com/procrastivity/wip/internal/store/storetest"
 	"github.com/procrastivity/wip/internal/tracker"
 	lineartracker "github.com/procrastivity/wip/internal/tracker/linear"
 )
@@ -46,7 +46,7 @@ func linearDelegationReadback(t *testing.T, format string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-	dbPath := filepath.Join(t.TempDir(), "wip.db")
+	dbPath := storetest.FreshStorePath(t)
 	t.Setenv("WIP_DB_PATH", dbPath)
 
 	var operations []string
