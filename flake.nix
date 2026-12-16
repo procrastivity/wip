@@ -2,20 +2,20 @@
   # Generated from contrib/binary-flake.nix.in on main by
   # contrib/promote-stable (stable, bin-vX.Y.Z; once per release) and
   # contrib/publish-unstable (unstable; once per build). Do not edit.
-  description = "wip unstable v0.5.6-2-g53b4d4d, prebuilt binaries";
+  description = "wip unstable v0.5.7, prebuilt binaries";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/ac62194c3917d5f474c1a844b6fd6da2db95077d";
 
   outputs = { self, nixpkgs }:
     let
-      version = "0.5.6-2-g53b4d4d";
+      version = "0.5.7";
 
       # Each build publishes these binaries and no others, so other
       # systems get no package here. To build from source, use the flake
       # on main or at a release tag instead of this branch.
       assets = {
-        x86_64-linux = { name = "wip-linux-amd64"; hash = "sha256-l+0jwGUHcEP2tlBW4JnINIWnjM9q3Az7ca7YhyQWJf4="; };
-        aarch64-darwin = { name = "wip-darwin-arm64"; hash = "sha256-TJE5bFuYN0jmMoesfeGvf0cKH3P0HAVWOKTubxRREkA="; };
+        x86_64-linux = { name = "wip-linux-amd64"; hash = "sha256-Sb+BEkE+qO/aQgCdRjtdz8NttbznQpRLOfnyfleYI2M="; };
+        aarch64-darwin = { name = "wip-darwin-arm64"; hash = "sha256-3sR60VHD+7qleWVUv7dp0y45OJpq53TRFWsWtrSpyls="; };
       };
 
       forEachSystem = nixpkgs.lib.genAttrs (builtins.attrNames assets);
@@ -31,7 +31,7 @@
             pname = "wip";
             inherit version;
             src = pkgs.fetchurl {
-              url = "https://github.com/procrastivity/wip/releases/download/unstable-202612160042-53b4d4d/${asset.name}";
+              url = "https://github.com/procrastivity/wip/releases/download/unstable-202612162009-064d73f/${asset.name}";
               inherit (asset) hash;
             };
             dontUnpack = true;
