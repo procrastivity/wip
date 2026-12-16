@@ -152,7 +152,9 @@ func TestOwnershipStoreRaceAndLocationContinuity(t *testing.T) {
 	if retained != renamed {
 		t.Fatal("rebuild/reopen changed location")
 	}
-	fresh := newHarness(t)
+	// A real fresh build, not a template copy: this checks that schema v17
+	// mints a new location_id, not that openTemplateCopy re-mints one.
+	fresh := newHarnessAt(t, filepath.Join(t.TempDir(), "wip.db"), register, latestVersion(register))
 	fl, _ := fresh.Location(h.ctx)
 	if fl.ID == l.ID {
 		t.Fatal("fresh store reused identity")
