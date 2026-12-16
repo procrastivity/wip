@@ -39,7 +39,9 @@ jobs:
     # on another branch and completed releases that did not succeed.
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch || 'main') && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # make race alone takes about 30 minutes here (see the Makefile's race
+    # target). Keep this above its 60-minute go test timeout.
+    timeout-minutes: 90
     steps:
       # Full history and tags: the Makefile's `git describe` stamps the
       # version from the latest release tag.
