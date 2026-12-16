@@ -100,16 +100,7 @@ func (h *harness) blobPathOf(id string) string {
 
 func newHarnessWithClock(t *testing.T, now func() time.Time) *harness {
 	t.Helper()
-	s, err := openAt(filepath.Join(t.TempDir(), "wip.db"), register, latestVersion(register), now)
-	if err != nil {
-		t.Fatalf("open store with clock: %v", err)
-	}
-	t.Cleanup(func() { _ = s.Close() })
-	h := &harness{Store: s, t: t, ctx: context.Background()}
-	h.Repo = h.attachRepo(RepoAttached{Label: "fixture"})
-	h.Clone = h.attachClone(CloneAttached{Repo: h.Repo, GitCommonDir: "/tmp/fixture/.git", Label: "main"})
-	h.Worktree = h.attachWorktree(h.Repo, WorktreeAttached{Clone: h.Clone})
-	return h
+	return newHarnessOver(t, openTemplateCopy(t, filepath.Join(t.TempDir(), "wip.db"), now))
 }
 
 func TestContentSegmentsExposeBirthEventTimestamp(t *testing.T) {
