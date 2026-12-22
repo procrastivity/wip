@@ -1,8 +1,22 @@
+# Wip write guidance
+
+## Scope and authorization
+
+Use this guidance before a Wip command that changes stored state or generated files, and before contacting a tracker. Loading it does not authorize an action. Inspection through nonmutating commands does not require a Dispatch or refresh. Refresh itself is a mutation, including when used to render content for reading.
+
 ## Dispatch engagement lifecycle
 
-A Dispatch brackets one agent engagement in this worktree, including a manually launched session. Start each engagement with `wip plumbing refresh` then `wip plumbing status`, and retain the Dispatch ID and scratch directory refresh reports. Refresh can reuse an open Dispatch: if it belongs to an earlier engagement, report the inherited Dispatch instead of silently reusing it or closing another active agent's Dispatch.
+A Dispatch brackets one mutating agent engagement in this worktree, including a manually launched session. Before the first authorized mutation, run `wip plumbing refresh` then `wip plumbing status`, and retain the Dispatch ID and scratch directory refresh reports. Refresh can reuse an open Dispatch: if it belongs to an earlier engagement, report the inherited Dispatch instead of silently reusing it or closing another active agent's Dispatch.
 
-Before handing off to another agent or harness, stopping for a human decision, or ending work, record durable findings and handoff context through Wip verbs, then run `wip plumbing dispatch close` as the last Wip mutation. Closing the Dispatch ends the engagement; it does not finish the Matter or resolve the pending decision. Close removes its scratch directory, so save anything needed later through a Wip verb before closing. A later engagement starts with refresh again; do not refresh after close just to check the result, because refresh can open another Dispatch. Report a close failure so the next agent knows the Dispatch may still be open.
+Before handing off to another agent or harness, stopping for a human decision, or ending a mutating engagement, record durable findings and handoff context through Wip verbs, then run `wip plumbing dispatch close` as the last Wip mutation. Closing the Dispatch ends the engagement; it does not finish the Matter or resolve the pending decision. Close removes its scratch directory, so save anything needed later through a Wip verb before closing. A later mutating engagement starts with refresh again; do not refresh after close just to check the result, because refresh can open another Dispatch. Report a close failure so the next agent knows the Dispatch may still be open.
+
+A bare `wip plumbing refresh` in a worktree named for a Matter sets the cursor to that Matter if the worktree never had one, when it opens a new dispatch. If refresh would violate the user's restriction on selection or another mutation, surface the conflict before that mutation; do not assume a no-selection flag exists.
+
+## How much shape a Matter earns
+
+Shape is earned, never default. A small fix worked start-to-finish in one sitting needs no `wip plumbing workplan` prose — its step titles *are* the plan, and decisions made along the way land as `wip plumbing finding add` on the Matter. Write `wip plumbing workplan` prose when the Matter will outlive the session that plans it: someone (you, later, or another session) must pick it up cold, so record intent, inputs already in place, and the seal condition. A `wip plumbing brief` is rarer still — only when other Matters will re-read this one's decisions as *their* input. When in doubt, start with steps and findings; prose can be added when it is earned, but a Matter is never blocked on prose nobody needs.
+
+When carrying authorized work through its lifecycle, use `wip plumbing start` → `wip plumbing next --set` → do the work → `wip plumbing finding add` for each decision the diff cannot show → `wip plumbing finish` → `wip plumbing next` to see what's next, then `wip plumbing next --set` it or `wip plumbing next --clear` if it is genuinely undecided — surface the choice, never invent one. An isolated finding request does not authorize starting, selecting, or finishing work.
 
 ## Writes and generated files
 
@@ -17,9 +31,11 @@ set up in this repo. Stop and report that to the user, then offer `wip
 init`. That command is a write, so when you are in a read-only mode, ask
 the user to run it rather than running it yourself. Do not answer the
 question by reading wip's source, its database, or another repo's `.wip/`;
-`--help` and this skill are the whole reference. A linked worktree of a
+`--help` and this guidance are the whole reference. A linked worktree of a
 clone wip already knows is a different case: run `wip init` there to
 attach it.
+
+Live facts come from `wip plumbing status`, `wip plumbing next`, and `wip plumbing session`. A bare refresh skips sealed Matters; use `wip plumbing refresh <locator>` for those.
 
 Treat tracker bindings as provenance, not integration. `wip plumbing bind` records a
 tracker reference. It does not connect wip to the tracker or prove tracker
@@ -45,38 +61,21 @@ that queues a tracker item; `wip plumbing backlog decline` drops the entry with 
 reason. When asked to "clean up the backlog", do not guess which one is
 meant — ask.
 
-Configuring a tracker takes six commands, in this order:
-
-1. `wip init` attaches the clone to wip.
-2. `wip plumbing outbox backend <name>` picks the tracker; the registered names
-   are `github`, `gitlab` and `linear`, and an unknown name is refused
-   with the list.
-3. `wip plumbing outbox target <team-uuid>` is for Linear only; GitHub and GitLab
-   read the project from the clone's remote URL and ignore the target.
-4. `wip plumbing outbox project <project-uuid>` is optional and Linear-only:
-   when set, every issue wip creates is filed in that project. GitHub and
-   GitLab ignore it and read the project from the clone's remote URL.
-5. `wip plumbing outbox level boundary|narrated` is optional; once a backend is
-   set the level defaults to `boundary`, and only `narrated` must be
-   chosen on purpose.
-6. `wip plumbing bind <locator> <ref>` records which tracker item a Matter's
-   boundary writes address.
-
-Credentials come from the tracker CLI or environment already on the host,
-never from wip: GitLab reads `WIP_GITLAB_TOKEN`, `GITLAB_TOKEN`, then
-glab's own config; GitHub reads `WIP_GITHUB_TOKEN`, `GH_TOKEN`,
-`GITHUB_TOKEN`; Linear reads `WIP_LINEAR_TOKEN`, `LINEAR_API_KEY`. None of
-these commands contacts the tracker. Writes queue in the outbox and reach
-the tracker only after a person runs `wip plumbing outbox approve` and
-`wip plumbing outbox flush`, as the approval paragraph above says.
+Before configuring or changing a tracker backend, target, project, narration level, Matter binding, or credential setup, also read `wip plumbing toolsmith asset agent-tracker-setup-guidance.md`. Ordinary local writes and queueing work for an existing binding do not require that setup packet.
 
 A linked git worktree is its own Worktree to wip. When a verb there refuses
 because the location is unknown, run `wip init` in that worktree first: wip
 attaches it to the clone it already knows, and the verb then works. Do not
 switch to the main checkout to work around the refusal.
 
+After a Git worktree is deleted, run `wip plumbing clone prune` in its clone to detach it and clear its cursor; until then `wip doctor` reports `advisory.prunable-worktree`.
+
 After `wip plumbing refresh`, read authored Workplans from `.wip/generated/<matter-locator>/`: `workplan.md` is the Matter Workplan, `workplan-<stage-locator>.md` is a Stage Workplan, and `workplan-<step-locator>.md` is a Step Workplan. A Step grouped under a Stage still uses only its Matter-scoped Step locator in the filename.
 
 Findings follow the same layout: a Matter's findings render inside `matter.md`, and a Stage's or Step's render as `findings-<locator>.md` in the same directory. `wip plumbing finding add` also accepts a backlog entry's id, so triage evidence accumulates on the entry itself; read it back with `wip plumbing backlog show <entry-id>` — entry findings never render to files.
 
 To read a Matter's own record, follow the read path `next` teaches: run `wip plumbing next --json` and take the target's (or your chosen candidate's) `matter` and `generatedDir` fields; run `wip plumbing refresh <matter>` (the locator form also renders a sealed Matter); then read exactly the files that refresh reports — `generatedFiles` in JSON, the indented list in human output. When `next` reports no node at all, take the Matter locator from `wip plumbing status --all` instead and refresh it the same way — plain status hides sealed Matters older than two weeks. A printed Step address is not an accepted locator; the `matter` field is. Never open wip's database or event log to answer a content question, and never read another repo's `.wip/`: the files refresh reports are the whole sanctioned read surface for Matter content.
+
+## Uncertain outcomes
+
+If a write's outcome is uncertain, inspect its effects through the sanctioned Wip surface before repeating it. `finding add` appends; repeating the same request can append the same finding again. Do not claim duplicate suppression or assume a failed response means no write occurred.

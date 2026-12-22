@@ -64,6 +64,11 @@ wip install                 # project into every detected harness
 removes exactly what install wrote; `wip doctor` reports stale or
 drifted projections.
 
+Agent write policy is also available through `wip plumbing toolsmith asset
+agent-write-guidance.md`. Tracker setup loads separately. See
+[agent guidance](docs/agent-guidance.md) for commands, override behavior,
+and the boundaries between this local PoC, agent evaluation, and rollout.
+
 ### Installation options and verification
 
 **Pin a release.** `WIP_VERSION` selects the binary's release tag. To pin both

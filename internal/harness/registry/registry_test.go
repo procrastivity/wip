@@ -25,17 +25,29 @@ func TestGenerate_DispatchEngagementLifecycle(t *testing.T) {
 			}
 			skill := strings.Join(strings.Fields(string(files["SKILL.md"])), " ")
 			for _, want := range []string{
-				"Start each engagement with `wip plumbing refresh` then `wip plumbing status`",
+				"Before the first authorized mutation, run `wip plumbing refresh` then `wip plumbing status`",
+				"Inspection through nonmutating commands does not require a Dispatch or refresh",
+				"An isolated finding request does not authorize starting, selecting, or finishing work",
+				"wip plumbing toolsmith asset agent-tracker-setup-guidance.md",
 				"Refresh can reuse an open Dispatch",
 				"report the inherited Dispatch instead of silently reusing it",
-				"Before handing off to another agent or harness, stopping for a human decision, or ending work",
+				"Before handing off to another agent or harness, stopping for a human decision, or ending a mutating engagement",
 				"run `wip plumbing dispatch close` as the last Wip mutation",
 				"Closing the Dispatch ends the engagement; it does not finish the Matter",
 				"Close removes its scratch directory",
-				"A later engagement starts with refresh again",
+				"A later mutating engagement starts with refresh again",
 			} {
 				if !strings.Contains(skill, want) {
 					t.Errorf("SKILL.md missing lifecycle guidance %q", want)
+				}
+			}
+			for _, unwanted := range []string{
+				"Start each engagement with", "A session's first look at the work is",
+				"The working cadence within any shape is the same",
+				"Configuring a tracker takes six commands", "WIP_GITLAB_TOKEN", "LINEAR_API_KEY",
+			} {
+				if strings.Contains(skill, unwanted) {
+					t.Errorf("SKILL.md contains superseded or setup-only guidance %q", unwanted)
 				}
 			}
 		})
