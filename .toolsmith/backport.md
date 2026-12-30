@@ -68,7 +68,7 @@ No `DeterminateSystems/nix-installer-action` step sets
 `diagnostic-endpoint: ""`. There are six such steps:
 `.github/workflows/ci.yml:27`, `:37`, `:49`, `:63`,
 `.github/workflows/release.yml:29` and
-`.github/workflows/sync-integration.yml:84`. The post-job upload can time
+`.github/workflows/sync-integration.yml:104`. The post-job upload can time
 out and fail a job whose real work passed. Add the input to each step.
 
 **20. `sync-integration.yml` pulls `postgres:17` by tag (C6.5, T43).**

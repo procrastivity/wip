@@ -965,10 +965,15 @@ not deploy, publish releases, or send mail.
 Before enabling these jobs, configure the Actions secret `WIP_SYNC_READ_TOKEN`
 in each repository with **read-only Contents access to the counterpart private
 repository**. One fine-grained token may cover both repositories, or use separate
-tokens scoped to each counterpart. The secret is passed only to its checkout
-action; neither checkout persists credentials, and the tests receive no checkout
-token. Missing access fails the job explicitly, including PRs without secrets.
+tokens scoped to each counterpart. The secret is passed only to the access
+check and its checkout action; neither checkout persists credentials, and the
+tests receive no checkout token. Missing access fails the job explicitly,
+including PRs without secrets.
 No token or Actions setting is provisioned by this source change.
+
+The token expires. To replace it, follow `engineering/reference/ci-secrets.md`
+in `procrastivity/wip-cloud`. An expired token fails the first step of the job
+with `WIP_SYNC_READ_TOKEN is expired or invalid`.
 
 CI uses a disposable PostgreSQL 17 service with a shared local Unix socket,
 local trust authentication and a test-only `runner` role. No database TCP port
