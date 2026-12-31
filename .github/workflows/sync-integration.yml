@@ -51,12 +51,32 @@ jobs:
     steps:
       - name: Require read-only counterpart checkout access
         env:
-          HAS_SYNC_TOKEN: ${{ secrets.WIP_SYNC_READ_TOKEN != '' }}
+          SYNC_TOKEN: ${{ secrets.WIP_SYNC_READ_TOKEN }}
+          RUNBOOK: engineering/reference/ci-secrets.md in procrastivity/wip-cloud
         run: |
-          if [[ "$HAS_SYNC_TOKEN" != "true" ]]; then
-            echo "::error::Configure WIP_SYNC_READ_TOKEN with read-only Contents access to procrastivity/wip-cloud."
+          if [[ -z "$SYNC_TOKEN" ]]; then
+            echo "::error::Configure WIP_SYNC_READ_TOKEN with read-only Contents access to procrastivity/wip-cloud. See $RUNBOOK."
             exit 1
           fi
+          # An expired token gets 401, also for a public repository.
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --retry 2 --max-time 10 \
+            --header "Authorization: Bearer $SYNC_TOKEN" \
+            https://api.github.com/repos/procrastivity/wip-cloud/contents) || true
+          case "$status" in
+            200) ;;
+            401)
+              echo "::error::WIP_SYNC_READ_TOKEN is expired or invalid. See $RUNBOOK."
+              exit 1
+              ;;
+            403|404)
+              echo "::error::WIP_SYNC_READ_TOKEN cannot read procrastivity/wip-cloud (HTTP $status). See $RUNBOOK."
+              exit 1
+              ;;
+            *)
+              echo "::warning::Could not check WIP_SYNC_READ_TOKEN (HTTP $status). The checkout will test it."
+              ;;
+          esac
       - name: Checkout candidate Go revision
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
